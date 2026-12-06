@@ -5,12 +5,17 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 
 import { ErrorResponseSchema, HealthResponseSchema } from '../api/validators/common.schemas.js';
+import { HistoryQuerySchema, HistoryResponseSchema } from '../api/validators/history.schemas.js';
 import {
   CreateJunctionRequestSchema,
   JunctionIdParamsSchema,
   JunctionListResponseSchema,
   JunctionSnapshotSchema,
 } from '../api/validators/junction.schemas.js';
+import {
+  TelemetryEventRequestSchema,
+  TelemetryEventResponseSchema,
+} from '../api/validators/telemetry.schemas.js';
 
 type OpenApiDocument = ReturnType<OpenApiGeneratorV31['generateDocument']>;
 
@@ -137,12 +142,73 @@ export function buildOpenApiDocument(): OpenApiDocument {
     },
   });
 
+  registry.registerPath({
+    method: 'get',
+    path: '/api/junctions/{junctionId}/history',
+    tags: ['Audit'],
+    summary: 'Audit history of a junction (newest first, keyset pagination)',
+    description:
+      'Every state-relevant fact with the reason in `details`. Filter by `event_type` ' +
+      '(comma-separated), `direction`, `mode` and time range; follow `next_cursor` for older ' +
+      'entries. The audit log is append-only.',
+    request: { params: JunctionIdParamsSchema, query: HistoryQuerySchema },
+    responses: {
+      200: {
+        description: 'One page of history',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: HistoryResponseSchema } },
+      },
+      400: errorResponse('Request validation failed', 'VALIDATION_ERROR'),
+      404: errorResponse('Junction JUNCTION_Z was not found', 'JUNCTION_NOT_FOUND'),
+      503: databaseUnavailable,
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/telemetry/events',
+    tags: ['Telemetry'],
+    summary: 'Ingest a vehicle arrival or clearance',
+    description:
+      'Idempotent by `event_id`: resending the same event returns the stored outcome with ' +
+      '`duplicate: true`; reusing an `event_id` with a different payload is a 409. Events for ' +
+      'one junction are processed strictly one at a time. Sequence numbers are per vehicle and ' +
+      'junction: an event not newer than the last one seen is `IGNORED_STALE`. Queues never go ' +
+      'below zero.',
+    request: {
+      body: {
+        required: true,
+        content: { 'application/json': { schema: TelemetryEventRequestSchema } },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Event processed (or a duplicate replayed)',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: TelemetryEventResponseSchema } },
+      },
+      400: errorResponse('Request validation failed', 'VALIDATION_ERROR'),
+      404: errorResponse('Junction JUNCTION_Z was not found', 'JUNCTION_NOT_FOUND'),
+      409: errorResponse(
+        'Event evt-0001 was already received with a different payload (EVENT_ID_CONFLICT), or ' +
+          'the vehicle is already active elsewhere (VEHICLE_STATE_CONFLICT)',
+        'EVENT_ID_CONFLICT',
+      ),
+      413: errorResponse('Request body exceeds the 16 KB limit', 'PAYLOAD_TOO_LARGE'),
+      415: errorResponse('Content-Type must be application/json', 'UNSUPPORTED_MEDIA_TYPE'),
+      503: errorResponse(
+        'The junction is busy (SERVICE_BUSY) or the database is unavailable (SERVICE_UNAVAILABLE)',
+        'SERVICE_BUSY',
+      ),
+    },
+  });
+
   const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: '3.1.0',
     info: {
       title: 'Factory Floor Traffic & Bay Interlock System API',
-      version: '0.2.0',
+      version: '0.4.0',
       description:
         'Event-driven signal control for internal factory junctions. Clients submit intents ' +
         'and telemetry only; the backend decides signal phases and enforces safety interlocks. ' +
@@ -151,6 +217,8 @@ export function buildOpenApiDocument(): OpenApiDocument {
     tags: [
       { name: 'System', description: 'Operational endpoints' },
       { name: 'Junctions', description: 'Junction configuration and state' },
+      { name: 'Telemetry', description: 'Vehicle arrivals and clearances' },
+      { name: 'Audit', description: 'Append-only history' },
     ],
   });
 }

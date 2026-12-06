@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Factory Floor Traffic & Bay Interlock System API",
-    "version": "0.2.0",
+    "version": "0.4.0",
     "description": "Event-driven signal control for internal factory junctions. Clients submit intents and telemetry only; the backend decides signal phases and enforces safety interlocks. Every error uses the ErrorResponse envelope."
   },
   "tags": [
@@ -13,6 +13,14 @@
     {
       "name": "Junctions",
       "description": "Junction configuration and state"
+    },
+    {
+      "name": "Telemetry",
+      "description": "Vehicle arrivals and clearances"
+    },
+    {
+      "name": "Audit",
+      "description": "Append-only history"
     }
   ],
   "components": {
@@ -119,6 +127,11 @@
               "DIVERGED"
             ]
           },
+          "queued_vehicles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total across all directions"
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",
@@ -133,6 +146,7 @@
           "actual_aspect",
           "controller_status",
           "sync_status",
+          "queued_vehicles",
           "updated_at"
         ]
       },
@@ -300,6 +314,9 @@
               "DIVERGED"
             ]
           },
+          "queues": {
+            "$ref": "#/components/schemas/Queues"
+          },
           "fault_reason": {
             "type": [
               "string",
@@ -335,6 +352,7 @@
           "actual",
           "controller_status",
           "sync_status",
+          "queues",
           "fault_reason",
           "revision",
           "created_at",
@@ -413,6 +431,58 @@
         ],
         "description": "Per-direction colours derived from the aspect"
       },
+      "Queues": {
+        "type": "object",
+        "properties": {
+          "NORTH": {
+            "$ref": "#/components/schemas/DirectionQueue"
+          },
+          "SOUTH": {
+            "$ref": "#/components/schemas/DirectionQueue"
+          },
+          "EAST": {
+            "$ref": "#/components/schemas/DirectionQueue"
+          },
+          "WEST": {
+            "$ref": "#/components/schemas/DirectionQueue"
+          }
+        },
+        "required": [
+          "NORTH",
+          "SOUTH",
+          "EAST",
+          "WEST"
+        ],
+        "description": "Derived from vehicle presence (COUNT of active vehicles); never negative"
+      },
+      "DirectionQueue": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Vehicles currently waiting"
+          },
+          "emergency_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "oldest_arrival_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-12-06T20:00:00.000Z",
+            "description": "Server receive time of the longest-waiting vehicle (wait-time basis)"
+          }
+        },
+        "required": [
+          "count",
+          "emergency_count",
+          "oldest_arrival_at"
+        ]
+      },
       "CreateJunctionRequest": {
         "type": "object",
         "properties": {
@@ -487,6 +557,233 @@
         "default": {},
         "additionalProperties": false,
         "description": "Omitted fields use the defaults shown"
+      },
+      "HistoryResponse": {
+        "type": "object",
+        "properties": {
+          "junction_id": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntry"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null on the last page"
+          }
+        },
+        "required": [
+          "junction_id",
+          "entries",
+          "next_cursor"
+        ]
+      },
+      "HistoryEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Monotonic audit id (string: may exceed 2^53)"
+          },
+          "event_type": {
+            "type": "string",
+            "example": "VEHICLE_ARRIVED"
+          },
+          "actor": {
+            "type": "string",
+            "example": "telemetry"
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "NORTH",
+              "SOUTH",
+              "EAST",
+              "WEST",
+              null
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "AUTOMATIC",
+              "MANUAL",
+              "EMERGENCY",
+              "DEGRADED",
+              null
+            ]
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Why it happened"
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "event_type",
+          "actor",
+          "direction",
+          "mode",
+          "details",
+          "request_id",
+          "occurred_at"
+        ]
+      },
+      "TelemetryEventResponse": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "junction_id": {
+            "type": "string"
+          },
+          "vehicle_id": {
+            "type": "string"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "VEHICLE_ARRIVED",
+              "VEHICLE_CLEARED"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "ARRIVAL_RECORDED",
+              "CLEARANCE_RECORDED",
+              "CLEARED_WITHOUT_ARRIVAL",
+              "ALREADY_ACTIVE",
+              "ALREADY_CLEARED",
+              "IGNORED_STALE",
+              "VEHICLE_STATE_CONFLICT"
+            ],
+            "description": "ARRIVAL_RECORDED / CLEARANCE_RECORDED / CLEARED_WITHOUT_ARRIVAL change the queue; ALREADY_ACTIVE / ALREADY_CLEARED / IGNORED_STALE do not"
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "true when this event_id was already processed; the original outcome is returned"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "event_id",
+          "junction_id",
+          "vehicle_id",
+          "event_type",
+          "outcome",
+          "duplicate",
+          "received_at"
+        ]
+      },
+      "TelemetryEventRequest": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "description": "Unique id of this event; resending it is idempotent"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "VEHICLE_ARRIVED",
+              "VEHICLE_CLEARED"
+            ]
+          },
+          "junction_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_-]{2,32}$",
+            "description": "Readable, immutable junction code (ED-022)",
+            "example": "JUNCTION_B"
+          },
+          "vehicle_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "example": "FORKLIFT-07"
+          },
+          "vehicle_type": {
+            "type": "string",
+            "enum": [
+              "EMERGENCY",
+              "TRUCK",
+              "FORKLIFT",
+              "EMPLOYEE_VEHICLE"
+            ],
+            "description": "Priority: EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE (AGV is not accepted)"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "NORTH",
+              "SOUTH",
+              "EAST",
+              "WEST"
+            ],
+            "description": "Approach the vehicle is queued on"
+          },
+          "sequence_no": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Per-vehicle, per-junction counter; an event not higher than the last seen is stale",
+            "example": 1
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Device time (audit only). Rejected if more than 60 s in the future.",
+            "example": "2026-12-06T20:00:00.000Z"
+          }
+        },
+        "required": [
+          "event_id",
+          "event_type",
+          "junction_id",
+          "vehicle_id",
+          "vehicle_type",
+          "direction",
+          "sequence_no",
+          "timestamp"
+        ],
+        "additionalProperties": false,
+        "example": {
+          "event_id": "evt-0001",
+          "event_type": "VEHICLE_ARRIVED",
+          "junction_id": "JUNCTION_A",
+          "vehicle_id": "FORKLIFT-07",
+          "vehicle_type": "FORKLIFT",
+          "direction": "NORTH",
+          "sequence_no": 1,
+          "timestamp": "2026-12-06T20:00:00.000Z"
+        }
       }
     },
     "parameters": {}
@@ -798,6 +1095,325 @@
                   "error": {
                     "code": "SERVICE_UNAVAILABLE",
                     "message": "The database is temporarily unavailable; retry later",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/junctions/{junctionId}/history": {
+      "get": {
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Audit history of a junction (newest first, keyset pagination)",
+        "description": "Every state-relevant fact with the reason in `details`. Filter by `event_type` (comma-separated), `direction`, `mode` and time range; follow `next_cursor` for older entries. The audit log is append-only.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{2,32}$",
+              "description": "Readable, immutable junction code (ED-022)",
+              "example": "JUNCTION_B"
+            },
+            "required": true,
+            "description": "Readable, immutable junction code (ED-022)",
+            "name": "junctionId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "Entries per page (1-200)"
+            },
+            "required": false,
+            "description": "Entries per page (1-200)",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$",
+              "description": "Opaque cursor from `next_cursor` of the previous page"
+            },
+            "required": false,
+            "description": "Opaque cursor from `next_cursor` of the previous page",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated audit event types, e.g. VEHICLE_ARRIVED,VEHICLE_CLEARED"
+            },
+            "required": false,
+            "description": "Comma-separated audit event types, e.g. VEHICLE_ARRIVED,VEHICLE_CLEARED",
+            "name": "event_type",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "NORTH",
+                "SOUTH",
+                "EAST",
+                "WEST"
+              ]
+            },
+            "required": false,
+            "name": "direction",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "AUTOMATIC",
+                "MANUAL",
+                "EMERGENCY",
+                "DEGRADED"
+              ]
+            },
+            "required": false,
+            "name": "mode",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Inclusive lower bound (ISO 8601)"
+            },
+            "required": false,
+            "description": "Inclusive lower bound (ISO 8601)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Exclusive upper bound (ISO 8601)"
+            },
+            "required": false,
+            "description": "Exclusive upper bound (ISO 8601)",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of history",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Junction JUNCTION_Z was not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "JUNCTION_NOT_FOUND",
+                    "message": "Junction JUNCTION_Z was not found",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is temporarily unavailable; retry later",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "The database is temporarily unavailable; retry later",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/telemetry/events": {
+      "post": {
+        "tags": [
+          "Telemetry"
+        ],
+        "summary": "Ingest a vehicle arrival or clearance",
+        "description": "Idempotent by `event_id`: resending the same event returns the stored outcome with `duplicate: true`; reusing an `event_id` with a different payload is a 409. Events for one junction are processed strictly one at a time. Sequence numbers are per vehicle and junction: an event not newer than the last one seen is `IGNORED_STALE`. Queues never go below zero.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelemetryEventRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Event processed (or a duplicate replayed)",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryEventResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Junction JUNCTION_Z was not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "JUNCTION_NOT_FOUND",
+                    "message": "Junction JUNCTION_Z was not found",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Event evt-0001 was already received with a different payload (EVENT_ID_CONFLICT), or the vehicle is already active elsewhere (VEHICLE_STATE_CONFLICT)",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "EVENT_ID_CONFLICT",
+                    "message": "Event evt-0001 was already received with a different payload (EVENT_ID_CONFLICT), or the vehicle is already active elsewhere (VEHICLE_STATE_CONFLICT)",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the 16 KB limit",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "PAYLOAD_TOO_LARGE",
+                    "message": "Request body exceeds the 16 KB limit",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Content-Type must be application/json",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNSUPPORTED_MEDIA_TYPE",
+                    "message": "Content-Type must be application/json",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The junction is busy (SERVICE_BUSY) or the database is unavailable (SERVICE_UNAVAILABLE)",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "SERVICE_BUSY",
+                    "message": "The junction is busy (SERVICE_BUSY) or the database is unavailable (SERVICE_UNAVAILABLE)",
                     "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
                   }
                 },

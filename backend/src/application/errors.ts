@@ -41,14 +41,42 @@ export interface InvalidField {
   readonly message: string;
 }
 
-/**
- * Input that breaks a domain rule. HTTP requests are rejected earlier by schema validation;
- * this guards every other caller (seed, scripts, future use cases).
- */
-export class InvalidJunctionConfigurationError extends ApplicationError {
+/** Input that is well-formed but breaks a domain rule; reported field by field (HTTP 400). */
+export class DomainValidationError extends ApplicationError {
   readonly code = 'VALIDATION_ERROR';
 
-  constructor(readonly fields: readonly InvalidField[]) {
-    super('Junction configuration is invalid');
+  constructor(
+    message: string,
+    readonly fields: readonly InvalidField[],
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Junction configuration that breaks a domain rule. HTTP requests are rejected earlier by
+ * schema validation; this guards every other caller (seed, scripts, future use cases).
+ */
+export class InvalidJunctionConfigurationError extends DomainValidationError {
+  constructor(fields: readonly InvalidField[]) {
+    super('Junction configuration is invalid', fields);
+  }
+}
+
+/** The per-junction work queue is full; the client should retry later (HTTP 503). */
+export class ServiceBusyError extends ApplicationError {
+  readonly code = 'SERVICE_BUSY';
+
+  constructor(readonly junctionId: string) {
+    super(`Junction ${junctionId} is busy; retry later`);
+  }
+}
+
+/** The same event_id was already used for a different payload (ED-009, HTTP 409). */
+export class EventIdConflictError extends ApplicationError {
+  readonly code = 'EVENT_ID_CONFLICT';
+
+  constructor(readonly eventId: string) {
+    super(`Event ${eventId} was already received with a different payload`);
   }
 }

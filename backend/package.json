@@ -30,7 +30,8 @@
     "db:seed": "prisma db seed",
     "db:deploy": "prisma migrate deploy && prisma db seed",
     "openapi:export": "tsx scripts/export-openapi.ts",
-    "simulate": "tsx scripts/simulate-junction.ts"
+    "simulate": "tsx scripts/simulate-junction.ts",
+    "telemetry:burst": "tsx scripts/telemetry-burst.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "9.1.0",

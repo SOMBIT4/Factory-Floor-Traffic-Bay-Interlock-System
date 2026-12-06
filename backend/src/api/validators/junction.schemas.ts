@@ -100,6 +100,28 @@ const DirectionSignalsSchema = z
   })
   .meta({ id: 'DirectionSignals', description: 'Per-direction colours derived from the aspect' });
 
+const DirectionQueueSchema = z
+  .object({
+    count: z.number().int().min(0).meta({ description: 'Vehicles currently waiting' }),
+    emergency_count: z.number().int().min(0),
+    oldest_arrival_at: IsoTimestamp.nullable().meta({
+      description: 'Server receive time of the longest-waiting vehicle (wait-time basis)',
+    }),
+  })
+  .meta({ id: 'DirectionQueue' });
+
+const QueuesSchema = z
+  .object({
+    NORTH: DirectionQueueSchema,
+    SOUTH: DirectionQueueSchema,
+    EAST: DirectionQueueSchema,
+    WEST: DirectionQueueSchema,
+  })
+  .meta({
+    id: 'Queues',
+    description: 'Derived from vehicle presence (COUNT of active vehicles); never negative',
+  });
+
 export const JunctionConfigSchema = z
   .object({
     yellow_ms: z.number().int(),
@@ -134,6 +156,7 @@ export const JunctionSnapshotSchema = z
       }),
     controller_status: z.enum(CONTROLLER_STATUSES),
     sync_status: z.enum(SYNC_STATUSES),
+    queues: QueuesSchema,
     fault_reason: z.string().nullable(),
     revision: z.number().int().min(0),
     created_at: IsoTimestamp,
@@ -153,6 +176,7 @@ export const JunctionSummarySchema = z
     actual_aspect: z.enum(OBSERVED_ASPECTS),
     controller_status: z.enum(CONTROLLER_STATUSES),
     sync_status: z.enum(SYNC_STATUSES),
+    queued_vehicles: z.number().int().min(0).meta({ description: 'Total across all directions' }),
     updated_at: IsoTimestamp,
   })
   .meta({ id: 'JunctionSummary' });
