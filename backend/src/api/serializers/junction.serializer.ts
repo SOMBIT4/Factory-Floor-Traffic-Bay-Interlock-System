@@ -24,6 +24,19 @@ export function toJunctionSnapshot(junction: JunctionRecord, serverTime: Date): 
       signals: signalsForAspect(state.actualAspect),
       since: state.actualSince?.toISOString() ?? null,
     },
+    goal: {
+      aspect: state.goal.aspect,
+      source: state.goal.source,
+      since: state.goal.since.toISOString(),
+    },
+    pending_command: state.pendingCommand
+      ? {
+          command_id: state.pendingCommand.commandId,
+          target: state.pendingCommand.target,
+          issued_at: state.pendingCommand.issuedAt.toISOString(),
+          ack_deadline: state.pendingCommand.ackDeadline.toISOString(),
+        }
+      : null,
     controller_status: state.controllerStatus,
     sync_status: state.syncStatus,
     queues: toQueues(junction),

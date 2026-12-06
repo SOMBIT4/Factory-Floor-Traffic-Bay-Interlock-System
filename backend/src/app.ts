@@ -4,6 +4,10 @@ import helmet from 'helmet';
 
 import { errorHandler, notFoundHandler } from './api/middleware/error-handling.js';
 import { REQUEST_ID_HEADER, requestLogging } from './api/middleware/request-logging.js';
+import {
+  controllerRouter,
+  type ControllerRouteDependencies,
+} from './api/routes/controller.routes.js';
 import { docsRouter } from './api/routes/docs.routes.js';
 import { healthRouter } from './api/routes/health.routes.js';
 import { historyRouter } from './api/routes/history.routes.js';
@@ -22,6 +26,7 @@ export interface AppDependencies {
   readonly junctions: JunctionUseCases;
   readonly ingestTelemetry: IngestTelemetryEvent;
   readonly junctionHistory: GetJunctionHistory;
+  readonly controller: ControllerRouteDependencies;
 }
 
 /** JSON bodies are small intents and telemetry events; anything larger is rejected with 413. */
@@ -60,6 +65,7 @@ export function createApp(deps: AppDependencies): Express {
   app.use('/api/junctions', junctionRouter(deps.junctions));
   app.use('/api/junctions', historyRouter(deps.junctionHistory));
   app.use('/api/telemetry', telemetryRouter(deps.ingestTelemetry));
+  app.use('/api/controller', controllerRouter(deps.controller));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

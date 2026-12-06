@@ -65,6 +65,7 @@ docker compose up --build
 | Operator console | http://localhost:3000 |
 | API documentation (Swagger UI) | http://localhost:4000/api-docs |
 | OpenAPI document (JSON) | http://localhost:4000/api-docs.json |
+| Simulated signal controller (per junction) | http://localhost:4000/api/controller/simulator/JUNCTION_A |
 | Backend health (includes database) | http://localhost:4000/api/health |
 | PostgreSQL | `127.0.0.1:5432` (user `factory`, database `factory_traffic`) |
 
@@ -162,9 +163,21 @@ the same checks. Normal test runs do not need it.
 
 ## 1. Architecture & Concurrency Strategy
 
-*Layering, persistence and the concurrency strategy for telemetry are implemented. Controller
-feedback, timers and operator commands join the same mechanism in later phases. The
-transactional outbox for controller commands is still planned.*
+*Layering, persistence and the concurrency strategy are implemented. Telemetry, controller
+feedback, timer ticks and the simulated controller all use the same executor and
+one-transaction pattern, and controller commands go through a transactional outbox. Operator
+commands join this path in a later phase.*
+
+**Controller path (Phase 5).**
+- **Commit first, then act.** The state machine's decisions are saved in one transaction: new
+  state (optimistic `revision` check), resolution of the previous command, the new command
+  (outbox row in `controller_commands`) and audit entries. Only after commit is the command
+  sent to the controller and timers armed. A periodic sweep re-sends committed commands that
+  were never dispatched, and ticks junctions whose acknowledgement deadline passed.
+- **One unconfirmed command per junction.** The database enforces this with a partial unique
+  index.
+- **Timers only enqueue work.** A timer just queues a TICK for its junction; the state machine
+  re-derives what is due from stored deadlines.
 
 **Layers (modular monolith).** Code is split into four layers:
 - **Transport** (`api/`): routes, Zod validation, serialization, errors and Swagger, with no
@@ -224,8 +237,10 @@ interleaving.
 
 ## 2. Scheduling & State Machine
 
-*State machine and safety kernel implemented (pure domain, `backend/src/domain/`); scheduling is
-the approved design, implemented in a later phase.* Details: `docs/engineering-decisions.md`
+*State machine and safety kernel implemented (pure domain, `backend/src/domain/`) and wired to
+the database, timers and the simulated controller (`POST /api/controller/ack`,
+`/api/controller/simulator/:id`). Scheduling is the approved design, implemented in a later
+phase.* Details: `docs/engineering-decisions.md`
 ED-001 to ED-014 and ED-040 to ED-046.
 
 **Signal model.** NORTH+SOUTH form the NS axis and EAST+WEST the EW axis. The junction shows one
@@ -320,11 +335,12 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Swagger UI `/api-docs`, OpenAPI `/api-docs.json` (generated from the Zod schemas) | Done |
 | Error envelope, request ids, structured logs, append-only audit log (database triggers) | Done |
 | Test-database guard; unit, integration and concurrency tests | Done |
-| Signal state machine and safety kernel (pure domain, unit + property tests, `npm run simulate`) | Done (not yet connected to the API or database; wired with the controller simulation) |
+| Signal state machine and safety kernel (pure domain, unit + property tests, `npm run simulate`) | Done |
+| Controller simulation: commands persisted and dispatched via outbox, `POST /api/controller/ack` (ACK/NACK/OFFLINE/ONLINE, delayed, late/stale/duplicate handling), simulator (AUTO/MANUAL ACK, failure injection), ACK timeout, DEGRADED + fail-safe descent | Done (greens are commanded once scheduling/operator commands exist; fault reset arrives with operator commands) |
 | Telemetry `POST /api/telemetry/events`: idempotent, out-of-order safe, derived queues in the snapshot | Done (signals not yet driven by queues) |
 | Per-junction serial executor, one transaction per event, real parallel-request tests, `npm run telemetry:burst` | Done |
 | Audit history `GET /api/junctions/:id/history`: filters, time range, keyset pagination | Done |
-| Controller simulation, scheduling, emergency/manual, crash recovery | Not started |
+| Scheduling, emergency/manual operator commands, crash recovery | Not started |
 | Operator console | Not started (initialization screen only) |
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

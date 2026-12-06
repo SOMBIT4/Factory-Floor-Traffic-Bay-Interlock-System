@@ -6,13 +6,17 @@ import type {
   JunctionRepository,
   NewJunction,
 } from '../../application/ports/junction-repository.js';
+import { GOAL_ASPECTS } from '../../domain/junction/aspects.js';
 import { DIRECTIONS, type Direction } from '../../domain/junction/junction.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { isUniqueViolation, translateDatabaseError } from '../database/database-errors.js';
 import { toJsonObject } from '../database/json.js';
 import type { PrismaClient } from '../database/prisma-client.js';
 
-const withState = { state: true } as const;
+const withState = {
+  state: true,
+  commands: { where: { status: 'PENDING' as const }, take: 1 },
+} as const;
 type JunctionRow = Prisma.JunctionGetPayload<{ include: typeof withState }>;
 type Queues = Record<Direction, DirectionQueue>;
 
@@ -124,6 +128,7 @@ function emptyQueues(): Queues {
 
 function toRecord(row: JunctionRow, queues: Queues): JunctionRecord {
   const { state } = row;
+  const [pending] = row.commands;
   if (!state) {
     // Junction and state are always inserted together; a missing row is data corruption.
     throw new Error(`Junction ${row.id} has no state row`);
@@ -151,6 +156,19 @@ function toRecord(row: JunctionRow, queues: Queues): JunctionRecord {
       faultReason: state.faultReason,
       revision: state.revision,
       updatedAt: state.updatedAt,
+      goal: {
+        aspect: GOAL_ASPECTS.find((aspect) => aspect === state.goalAspect) ?? 'ALL_RED',
+        source: state.goalSource,
+        since: state.goalSince,
+      },
+      pendingCommand: pending
+        ? {
+            commandId: pending.commandId,
+            target: pending.targetAspect,
+            issuedAt: pending.issuedAt,
+            ackDeadline: pending.ackDeadline,
+          }
+        : null,
     },
   };
 }

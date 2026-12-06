@@ -51,7 +51,7 @@ describe('audit_logs is append-only', () => {
       /append-only: TRUNCATE is not allowed/,
     );
     expect(await prisma.auditLog.count()).toBeGreaterThanOrEqual(countBefore);
-    expect(await auditRows()).toHaveLength(1);
+    expect(await auditRows()).toHaveLength(2); // JUNCTION_CREATED + COMMAND_ISSUED
   });
 
   it('still accepts new audit records', async () => {
@@ -59,7 +59,7 @@ describe('audit_logs is append-only', () => {
       data: { junctionId, eventType: 'TEST_APPEND', actor: 'test', details: { ok: true } },
     });
 
-    expect(await auditRows()).toHaveLength(2);
+    expect(await auditRows()).toHaveLength(3);
   });
 });
 

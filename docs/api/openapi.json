@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Factory Floor Traffic & Bay Interlock System API",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "Event-driven signal control for internal factory junctions. Clients submit intents and telemetry only; the backend decides signal phases and enforces safety interlocks. Every error uses the ErrorResponse envelope."
   },
   "tags": [
@@ -21,6 +21,10 @@
     {
       "name": "Audit",
       "description": "Append-only history"
+    },
+    {
+      "name": "Controller",
+      "description": "Signal controller feedback and the simulated controller"
     }
   ],
   "components": {
@@ -297,6 +301,79 @@
             ],
             "description": "What the controller last confirmed. UNKNOWN until the first confirmation; never assumed."
           },
+          "goal": {
+            "type": "object",
+            "properties": {
+              "aspect": {
+                "type": "string",
+                "enum": [
+                  "ALL_RED",
+                  "NS_GREEN",
+                  "EW_GREEN"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "INITIALIZATION",
+                  "SCHEDULER",
+                  "EMERGENCY",
+                  "MANUAL",
+                  "RECOVERY",
+                  "FAIL_SAFE"
+                ]
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time",
+                "example": "2026-12-06T20:00:00.000Z"
+              }
+            },
+            "required": [
+              "aspect",
+              "source",
+              "since"
+            ],
+            "description": "Where the junction is heading; every step is authorized by the safety kernel"
+          },
+          "pending_command": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "command_id": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "ALL_RED",
+                  "NS_GREEN",
+                  "NS_YELLOW",
+                  "EW_GREEN",
+                  "EW_YELLOW"
+                ]
+              },
+              "issued_at": {
+                "type": "string",
+                "format": "date-time",
+                "example": "2026-12-06T20:00:00.000Z"
+              },
+              "ack_deadline": {
+                "type": "string",
+                "format": "date-time",
+                "example": "2026-12-06T20:00:00.000Z"
+              }
+            },
+            "required": [
+              "command_id",
+              "target",
+              "issued_at",
+              "ack_deadline"
+            ],
+            "description": "Command awaiting controller confirmation (at most one)"
+          },
           "controller_status": {
             "type": "string",
             "enum": [
@@ -350,6 +427,8 @@
           "mode",
           "desired",
           "actual",
+          "goal",
+          "pending_command",
           "controller_status",
           "sync_status",
           "queues",
@@ -783,6 +862,284 @@
           "direction": "NORTH",
           "sequence_no": 1,
           "timestamp": "2026-12-06T20:00:00.000Z"
+        }
+      },
+      "ControllerAckResponse": {
+        "type": "object",
+        "properties": {
+          "junction_id": {
+            "type": "string"
+          },
+          "command_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACK",
+              "NACK",
+              "OFFLINE",
+              "ONLINE"
+            ]
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "APPLIED",
+              "DUPLICATE",
+              "IGNORED_LATE",
+              "IGNORED_STALE",
+              "SCHEDULED"
+            ],
+            "description": "IGNORED_LATE: after the acknowledgement timeout; IGNORED_STALE: command superseded. Both are audited and never change state."
+          },
+          "apply_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Only for SCHEDULED (delay_ms)"
+          }
+        },
+        "required": [
+          "junction_id",
+          "command_id",
+          "status",
+          "result"
+        ]
+      },
+      "ControllerAckRequest": {
+        "type": "object",
+        "properties": {
+          "junction_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_-]{2,32}$",
+            "description": "Readable, immutable junction code (ED-022)",
+            "example": "JUNCTION_B"
+          },
+          "command_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Required for ACK and NACK; omitted for ONLINE / OFFLINE"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACK",
+              "NACK",
+              "OFFLINE",
+              "ONLINE"
+            ],
+            "description": "ACK = executed (ED-015); NACK = rejected; OFFLINE / ONLINE = controller connectivity"
+          },
+          "reported_signals": {
+            "type": "object",
+            "properties": {
+              "NORTH": {
+                "type": "string",
+                "enum": [
+                  "RED",
+                  "YELLOW",
+                  "GREEN",
+                  "UNKNOWN"
+                ]
+              },
+              "SOUTH": {
+                "type": "string",
+                "enum": [
+                  "RED",
+                  "YELLOW",
+                  "GREEN",
+                  "UNKNOWN"
+                ]
+              },
+              "EAST": {
+                "type": "string",
+                "enum": [
+                  "RED",
+                  "YELLOW",
+                  "GREEN",
+                  "UNKNOWN"
+                ]
+              },
+              "WEST": {
+                "type": "string",
+                "enum": [
+                  "RED",
+                  "YELLOW",
+                  "GREEN",
+                  "UNKNOWN"
+                ]
+              }
+            },
+            "required": [
+              "NORTH",
+              "SOUTH",
+              "EAST",
+              "WEST"
+            ],
+            "additionalProperties": false,
+            "description": "What the controller shows now; validated, a mismatch or conflict is a fault"
+          },
+          "delay_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000,
+            "description": "Apply this feedback later (simulates network delay, CTL-005)"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "junction_id",
+          "status"
+        ],
+        "additionalProperties": false,
+        "example": {
+          "junction_id": "JUNCTION_A",
+          "command_id": "6f1c2a9e-3b0d-4f4e-9b77-0c2d1e5f8a10",
+          "status": "ACK",
+          "reported_signals": {
+            "NORTH": "RED",
+            "SOUTH": "RED",
+            "EAST": "RED",
+            "WEST": "RED"
+          }
+        }
+      },
+      "SimulatorState": {
+        "type": "object",
+        "properties": {
+          "junction_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "AUTO_ACK",
+              "MANUAL_ACK"
+            ]
+          },
+          "latency_ms": {
+            "type": "integer"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "next_response": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ACK",
+              "NACK",
+              "NO_RESPONSE",
+              "MISREPORT",
+              null
+            ]
+          },
+          "displayed_aspect": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ALL_RED",
+              "NS_GREEN",
+              "NS_YELLOW",
+              "EW_GREEN",
+              "EW_YELLOW",
+              null
+            ],
+            "description": "Aspect the simulated lights show after the simulator's own last answer"
+          },
+          "recent_commands": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "command_id": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string",
+                  "enum": [
+                    "ALL_RED",
+                    "NS_GREEN",
+                    "NS_YELLOW",
+                    "EW_GREEN",
+                    "EW_YELLOW"
+                  ]
+                },
+                "received_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "response": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command_id",
+                "target",
+                "received_at",
+                "response"
+              ]
+            }
+          }
+        },
+        "required": [
+          "junction_id",
+          "mode",
+          "latency_ms",
+          "online",
+          "next_response",
+          "displayed_aspect",
+          "recent_commands"
+        ]
+      },
+      "SimulatorUpdate": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "AUTO_ACK",
+              "MANUAL_ACK"
+            ],
+            "description": "AUTO_ACK answers every command; MANUAL_ACK waits for POST /api/controller/ack"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "online": {
+            "type": "boolean",
+            "description": "false reports OFFLINE (junction goes DEGRADED); true reports ONLINE"
+          },
+          "next_response": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ACK",
+              "NACK",
+              "NO_RESPONSE",
+              "MISREPORT",
+              null
+            ],
+            "description": "One-shot failure injection for the next command: NACK, NO_RESPONSE (forces a timeout) or MISREPORT (reports the wrong signals)"
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "mode": "MANUAL_ACK"
         }
       }
     },
@@ -1414,6 +1771,274 @@
                   "error": {
                     "code": "SERVICE_BUSY",
                     "message": "The junction is busy (SERVICE_BUSY) or the database is unavailable (SERVICE_UNAVAILABLE)",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/controller/ack": {
+      "post": {
+        "tags": [
+          "Controller"
+        ],
+        "summary": "Controller feedback: ACK / NACK of a command, or OFFLINE / ONLINE",
+        "description": "ACK means the command was executed; the clearance hold starts at receipt. NACK, a missing ACK within 3 s, OFFLINE, or reported signals that conflict with each other or with the command put the junction into DEGRADED with a fail-safe descent to ALL_RED. Feedback for a command that is no longer pending is audited and ignored (IGNORED_LATE / IGNORED_STALE). With delay_ms the feedback is applied later (202).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControllerAckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Feedback handled",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControllerAckResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Feedback scheduled (delay_ms)",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControllerAckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Command 6f1c... was never issued",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNKNOWN_COMMAND",
+                    "message": "Command 6f1c... was never issued",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Command 6f1c... does not belong to junction JUNCTION_B",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "COMMAND_JUNCTION_MISMATCH",
+                    "message": "Command 6f1c... does not belong to junction JUNCTION_B",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is temporarily unavailable; retry later",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "The database is temporarily unavailable; retry later",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/controller/simulator/{junctionId}": {
+      "get": {
+        "tags": [
+          "Controller"
+        ],
+        "summary": "Simulated controller settings and recently received commands",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{2,32}$",
+              "description": "Readable, immutable junction code (ED-022)",
+              "example": "JUNCTION_B"
+            },
+            "required": true,
+            "description": "Readable, immutable junction code (ED-022)",
+            "name": "junctionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Simulator state",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulatorState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Junction JUNCTION_Z was not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "JUNCTION_NOT_FOUND",
+                    "message": "Junction JUNCTION_Z was not found",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Controller"
+        ],
+        "summary": "Configure the simulated controller (AUTO_ACK / MANUAL_ACK, online, failure injection)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{2,32}$",
+              "description": "Readable, immutable junction code (ED-022)",
+              "example": "JUNCTION_B"
+            },
+            "required": true,
+            "description": "Readable, immutable junction code (ED-022)",
+            "name": "junctionId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulatorUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated simulator state",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulatorState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Junction JUNCTION_Z was not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "JUNCTION_NOT_FOUND",
+                    "message": "Junction JUNCTION_Z was not found",
                     "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
                   }
                 },
