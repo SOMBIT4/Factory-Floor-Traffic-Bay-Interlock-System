@@ -17,6 +17,8 @@ export interface JunctionUseCases {
   readonly createJunction: CreateJunction;
   readonly getJunction: GetJunction;
   readonly listJunctions: ListJunctions;
+  /** Starts signal control for a newly created junction (issues its first ALL_RED command). */
+  readonly startJunction: (junctionId: string) => Promise<void>;
 }
 
 /** Audit actor for API calls. There is no authentication in this assessment (ED-021). */
@@ -33,7 +35,7 @@ export function junctionRouter(useCases: JunctionUseCases): Router {
 
   router.post('/', requireJsonBody, async (req, res) => {
     const body = parseRequest(CreateJunctionRequestSchema, req.body, 'body');
-    const junction = await useCases.createJunction.execute(
+    const created = await useCases.createJunction.execute(
       {
         id: body.junction_id,
         name: body.name,
@@ -46,6 +48,8 @@ export function junctionRouter(useCases: JunctionUseCases): Router {
       },
       { actor: API_ACTOR, requestId: requestIdOf(req) },
     );
+    await useCases.startJunction(created.id);
+    const junction = await useCases.getJunction.execute(created.id);
     res
       .status(201)
       .location(`/api/junctions/${encodeURIComponent(junction.id)}`)

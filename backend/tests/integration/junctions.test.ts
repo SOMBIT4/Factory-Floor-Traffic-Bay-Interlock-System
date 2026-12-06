@@ -60,13 +60,16 @@ describe('POST /api/junctions (JUN-001, API-003)', () => {
         since: null,
       },
       controller_status: 'UNKNOWN',
-      sync_status: 'UNKNOWN',
+      // The first fail-safe command is issued at creation and awaits the controller's ACK.
+      goal: { aspect: 'ALL_RED', source: 'INITIALIZATION' },
+      pending_command: { target: 'ALL_RED' },
+      sync_status: 'AWAITING_CONFIRMATION',
       fault_reason: null,
-      revision: 0,
+      revision: 1,
     });
   });
 
-  it('persists the junction, its state and exactly one audit record in one transaction', async () => {
+  it('persists the junction, its state and its audit records in one transaction', async () => {
     const id = uniqueJunctionId();
 
     const response = await createJunction({
@@ -91,12 +94,18 @@ describe('POST /api/junctions (JUN-001, API-003)', () => {
         desiredAspect: 'ALL_RED',
         actualAspect: 'UNKNOWN',
         controllerStatus: 'UNKNOWN',
-        syncStatus: 'UNKNOWN',
-        revision: 0,
+        syncStatus: 'AWAITING_CONFIRMATION',
+        revision: 1,
       },
     });
-    expect(junction.auditLogs).toHaveLength(1);
-    expect(junction.auditLogs[0]).toMatchObject({
+    // JUNCTION_CREATED, then COMMAND_ISSUED for the initial ALL_RED (same request id).
+    expect(junction.auditLogs.map((entry) => entry.eventType).sort()).toEqual([
+      'COMMAND_ISSUED',
+      'JUNCTION_CREATED',
+    ]);
+    expect(
+      junction.auditLogs.find((entry) => entry.eventType === 'JUNCTION_CREATED'),
+    ).toMatchObject({
       eventType: 'JUNCTION_CREATED',
       actor: 'api',
       mode: 'AUTOMATIC',
@@ -117,7 +126,7 @@ describe('POST /api/junctions (JUN-001, API-003)', () => {
 
     expect(response.status).toBe(409);
     expect(errorCode(response.body)).toBe('JUNCTION_ALREADY_EXISTS');
-    expect(await persistedCounts(id)).toEqual({ junctions: 1, states: 1, audits: 1 });
+    expect(await persistedCounts(id)).toEqual({ junctions: 1, states: 1, audits: 2 });
     expect((await prisma.junction.findUniqueOrThrow({ where: { id } })).name).toBe('Original');
   });
 

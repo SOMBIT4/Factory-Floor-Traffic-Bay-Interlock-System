@@ -17,7 +17,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | ARC-001 | REST transport layer | PDF | `backend/src/api/` (routes, validators, serializers, middleware); no business logic | I | 2 | AUTOMATED_TEST_VERIFIED — junction + health routes (Phase 2); further routes per phase |
 | ARC-002 | Framework-agnostic domain, testable without HTTP/browser | PDF | `src/domain/` (junction, safety, control): pure and deterministic; import rule + determinism rule (no clock, randomness or timers) | A: `tests/architecture/domain-boundaries.test.ts`; U; P | 1–3 | AUTOMATED_TEST_VERIFIED |
 | ARC-003 | Junction state + audit persist across restarts | PDF | PostgreSQL 17 + Prisma 7 (`junctions`, `junction_states`, `audit_logs`) | D (container recreate); R (Phase 8) | 2, 8 | IN_PROGRESS — persistence implemented and survives container recreation (Phase 2); crash recovery Phase 8 |
-| ARC-004 | Controller adapter simulating PLCs | PDF | `infrastructure/controller-adapter/` | U, I | 5 | NOT_STARTED |
+| ARC-004 | Controller adapter simulating PLCs | PDF | `SignalController` port; `infrastructure/controller-adapter/simulated-controller.ts` (ED-058) | U: `tests/unit/infrastructure/simulated-controller.test.ts`; I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 | ARC-005 | No hardcoded Junction A | PDF | Junction id always a parameter; `JUNCTION_A` named only in `prisma/seed.ts` | I, review | all | IN_PROGRESS — holds for Phase 2 code; re-checked every phase |
 | ARC-006 | Modular monolith, backend/ + frontend/ | MI | Monorepo skeleton | review | 1 | IMPLEMENTED |
 | ARC-007 | MQTT transport | OPT | Not planned (needs approval) | – | – | NOT_STARTED |
@@ -26,13 +26,13 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
 | SAF-001 | NS and EW never GREEN simultaneously | PDF | Aspect enum (conflict unrepresentable) + kernel + report classifier (ED-001/002/040) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3 | AUTOMATED_TEST_VERIFIED — domain level; re-verified end-to-end with the controller (Phase 5) |
-| SAF-002 | GREEN→YELLOW(≥5s)→ALL_RED(≥2s)→GREEN | PDF | Transition graph + clearance holds in the kernel (ED-003/004/041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts`; `npm run simulate` | 3, 5 | IN_PROGRESS — domain verified (unit, property, mutation check); timers/controller wiring Phase 5 |
+| SAF-002 | GREEN→YELLOW(≥5s)→ALL_RED(≥2s)→GREEN | PDF | Transition graph + clearance holds in the kernel; holds measured from persisted ACK receipt | U, P; I: `tests/integration/controller.test.ts` (full persisted cycle, gaps asserted) | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SAF-003 | No direct GREEN→GREEN | PDF | Edge absent from graph (ED-041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3 | AUTOMATED_TEST_VERIFIED — domain level |
 | SAF-004 | Clients submit intents only | PDF | No colour-write endpoint | I, review | 4–7 | NOT_STARTED |
-| SAF-005 | Separate desired_state and actual_state | PDF | goal / desired / actual in `JunctionControlState`; derived sync status (ED-007/043/044) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts`; I (Phase 2 columns) | 3, 5 | IN_PROGRESS — domain verified; persistence of new fields Phase 5 |
-| SAF-006 | Divergence / timeout → DEGRADED / FAIL_SAFE | PDF | Reducer faults: ACK timeout, NACK, OFFLINE, report conflict/mismatch/invalid (ED-005/015/045) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 5 | IN_PROGRESS — domain verified; controller wiring Phase 5 |
-| SAF-007 | Clearance holds start at confirmed execution | MI | `actualSince` = ACK receipt; kernel measures holds from it (ED-004) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 5 | IN_PROGRESS — domain verified; Phase 5 wiring |
-| SAF-008 | Validate controller-reported states | MI | `classifyReportedSignals` (VALID / CONFLICT / INVALID); mismatches are faults (ED-045) | U: `tests/unit/domain/signals.test.ts`, state machine; P | 3, 5 | IN_PROGRESS — domain verified; ACK endpoint Phase 5 |
+| SAF-005 | Separate desired_state and actual_state | PDF | goal / desired / actual persisted separately; `sync_status` written from `syncStatusOf` (ED-044, ED-056) | U, P; I: `tests/integration/controller.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED |
+| SAF-006 | Divergence / timeout → DEGRADED / FAIL_SAFE | PDF | NACK, 3 s ACK timeout, OFFLINE, mismatching/conflicting report → DEGRADED + descent (ED-045) | U, P; I: `tests/integration/controller.test.ts`; C: `tests/concurrency/controller-feedback.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED |
+| SAF-007 | Clearance holds start at confirmed execution | MI | `actual_since` = ACK receipt (ED-004) | U, P; I: `tests/integration/controller.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED |
+| SAF-008 | Validate controller-reported states | MI | `reported_signals` classified; CONFLICT / INVALID / mismatch are faults | U; I: `tests/integration/controller.test.ts` (MISREPORT, conflicting report) | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SAF-009 | No new GREEN while actual unknown / degraded | MI | Kernel preconditions (ED-041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED — domain level |
 | SAF-010 | Emergency/manual/retries/concurrency never bypass clearance | PDF, MI | Single kernel path: every command is a planner step authorized by `authorize()`; sources only set goals (ED-042) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 7 | IN_PROGRESS — single path in place; emergency/manual sources Phase 7 |
 
@@ -59,9 +59,9 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | SCH-001 | Score by queue, priority, wait, starvation | PDF | ED-012 | U | 6 | NOT_STARTED |
 | SCH-002 | Formula documented | PDF | README §2 | doc | 6 | NOT_STARTED |
 | SCH-003 | Deterministic decisions | PDF | Pure reducer, injected time and ids, determinism lint rule (ED-046) | A; P (replay determinism) | 3, 6 | IN_PROGRESS — state machine deterministic; scheduler Phase 6 |
-| SCH-004 | No blocking sleep; non-blocking timers | PDF | Domain returns `SCHEDULE_WAKEUP` effects; timers forbidden in domain (ED-046); TimerService Phase 5 | A, review | 3, 5–6 | IN_PROGRESS |
+| SCH-004 | No blocking sleep; non-blocking timers | PDF | Domain returns `SCHEDULE_WAKEUP`; `TimerScheduler` only enqueues TICKs; nothing blocks (ED-057) | A; U: `tests/unit/infrastructure/timer-scheduler.test.ts`; I | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SCH-005 | Min/max green + hysteresis | ENG | ED-012 | U | 6 | NOT_STARTED |
-| SCH-006 | Stale/duplicate timer callbacks harmless | MI | ED-017 | U, C | 5–6 | NOT_STARTED |
+| SCH-006 | Stale/duplicate timer callbacks harmless | MI | TICK re-derives due work from persisted deadlines; early fire re-arms; duplicate instants collapse (ED-057) | U; C | 5–6 | AUTOMATED_TEST_VERIFIED |
 
 ## Emergency and manual (EMG / MAN)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -84,24 +84,24 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | CON-001 | Events ms apart never corrupt state | PDF | Executor + transaction + conditional update + derived queues (ED-017, ED-051) | C: `tests/concurrency/telemetry-ingestion.test.ts`; mutation check | 4 | AUTOMATED_TEST_VERIFIED — for telemetry; controller/timers Phase 5 |
 | CON-002 | Strategy documented | PDF | README §1 | doc | 4 | IMPLEMENTED |
 | CON-003 | Junctions process independently | MI | Executor keyed by junction | U: `tests/unit/infrastructure/junction-executor.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
-| CON-004 | Telemetry, commands, acks, timers share protection | MI | `JunctionExecutor.run()` (one instance per process) | C | 4–7 | IN_PROGRESS — telemetry uses it; acks/timers Phase 5, commands Phase 7 |
-| CON-005 | No lost commands between commit and dispatch | MI | Transactional outbox | I, R | 5 | NOT_STARTED |
+| CON-004 | Telemetry, commands, acks, timers share protection | MI | `JunctionExecutor.run()` for telemetry, controller feedback, timer ticks, simulator | C: `tests/concurrency/controller-feedback.test.ts`; mutation check | 4–7 | IN_PROGRESS — all but operator commands (Phase 7) |
+| CON-005 | No lost commands between commit and dispatch | MI | `controller_commands` as transactional outbox + periodic sweep (ED-056) | I: `tests/integration/controller.test.ts` (dispatch failure re-sent) | 5 | AUTOMATED_TEST_VERIFIED |
 | CON-006 | Single-instance scope documented | MI | README §1 (ED-052) | doc | 4 | IMPLEMENTED |
 | CON-007 | Real parallel HTTP tests | MI | Listening server + `fetch` + Promise.all | C: `tests/concurrency/telemetry-ingestion.test.ts`; `tests/concurrency/junction-creation.test.ts`; `npm run telemetry:burst` | 4–9 | IN_PROGRESS — telemetry and junction creation covered |
 
 ## Controller simulation (CTL)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| CTL-001 | `POST /api/controller/ack` | PDF | Route → HandleControllerFeedback | I | 5 | NOT_STARTED |
-| CTL-002 | ACK (= executed) | PDF | ED-015 | U, I | 5 | NOT_STARTED |
-| CTL-003 | NACK | PDF | → DEGRADED | U, I | 5 | NOT_STARTED |
-| CTL-004 | OFFLINE | PDF | → DEGRADED, actual UNKNOWN | U, I | 5 | NOT_STARTED |
-| CTL-005 | Delayed ACK | PDF | `delay_ms` via timer | I | 5 | NOT_STARTED |
-| CTL-006 | Correlate by command_id + junction_id | MI | ED-015 | U, I | 5 | NOT_STARTED |
-| CTL-007 | Ack timeout → DEGRADED | PDF | Persisted deadline | U, I, R | 5 | NOT_STARTED |
-| CTL-008 | Duplicate/stale/late/unknown/wrong-junction acks | MI | ED-015 | U, I | 5 | NOT_STARTED |
-| CTL-009 | Reconnect and reconciliation | MI | ONLINE feedback + ED-016 | U, I | 5 | NOT_STARTED |
-| CTL-010 | Auto-ACK mode + failure controls | MI | Simulator endpoint | I, M | 5 | NOT_STARTED |
+| CTL-001 | `POST /api/controller/ack` | PDF | `controller.routes.ts` → `JunctionControlService.handleFeedback` | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-002 | ACK (= executed) | PDF | ED-015 | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-003 | NACK | PDF | → DEGRADED, fail-safe descent | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-004 | OFFLINE | PDF | → DEGRADED, actual UNKNOWN; no commands while offline | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-005 | Delayed ACK | PDF | `delay_ms` → 202, applied later via scheduler | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-006 | Correlate by command_id + junction_id | MI | 404 UNKNOWN_COMMAND, 409 COMMAND_JUNCTION_MISMATCH | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-007 | Ack timeout → DEGRADED | PDF | Persisted deadline (3 s) + timer + sweep | I: `tests/integration/controller.test.ts`; C: `tests/concurrency/controller-feedback.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-008 | Duplicate/stale/late/unknown/wrong-junction acks | MI | DUPLICATE / IGNORED_STALE / IGNORED_LATE (audited) / 404 / 409 (ED-059) | I: `tests/integration/controller.test.ts`; C: `tests/concurrency/controller-feedback.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
+| CTL-009 | Reconnect and reconciliation | MI | ONLINE resumes the descent; DEGRADED kept until operator reset (ED-016) | I: `tests/integration/controller.test.ts` | 5, 7 | IN_PROGRESS — reconnect done; operator reset endpoint Phase 7 |
+| CTL-010 | Auto-ACK mode + failure controls | MI | Simulator AUTO_ACK / MANUAL_ACK, online switch, next_response NACK / NO_RESPONSE / MISREPORT | U; I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 
 ## Junctions, audit, recovery (JUN / AUD / REC)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -115,10 +115,10 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | AUD-003 | Immutable audit log | PDF | ED-019: statement-level triggers reject UPDATE/DELETE/TRUNCATE on `audit_logs` (and `telemetry_events`, ED-055); no modify API | I: `tests/integration/audit-immutability.test.ts`, `telemetry.test.ts` | 2, 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-004 | Audit survives restarts | PDF | PostgreSQL | R | 8 | NOT_STARTED |
 | AUD-005 | Time range + pagination | MI | from (inclusive) / to (exclusive) / limit / cursor | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
-| AUD-006 | Records explain why | MI | Telemetry audit details (outcome, sequence, waited_ms, mismatches); domain `RECORD` effects for signals | U; I | 3–8 | IN_PROGRESS — telemetry done; signal records persisted from Phase 5 |
+| AUD-006 | Records explain why | MI | Telemetry audit details; every state-machine record (COMMAND_*, FAULT_DETECTED, MODE_CHANGED, GOAL_*, FEEDBACK_IGNORED) persisted with details | U; I | 3–8 | IN_PROGRESS — operator commands Phase 7 |
 | REC-001 | Persist mode, queues, audit | PDF | Tables + columns; queues derived from persisted vehicle presence | R | 2–8 | IN_PROGRESS — mode, desired/actual, vehicle presence (queues), audit persisted; restart drill Phase 8 |
 | REC-002 | README: mid-transition crash design | PDF | README §3 | doc | 8 | NOT_STARTED |
-| REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states etc. | R | 3–8 | NOT_STARTED |
+| REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states (goal, desired, actual, since, possible aspects, revision), controller_commands (pending, deadlines), telemetry dedup | I | 3–8 | IN_PROGRESS — all but manual expiry (Phase 7) |
 | REC-004 | Startup recovery (conservative descent) | MI, ENG | ED-018 | U, R | 8 | NOT_STARTED |
 | REC-005 | Docker restart verified | MI | Restart drill | M, D | 8–9 | NOT_STARTED |
 
@@ -131,7 +131,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | API-004 | `GET /api/junctions/:id` | MI | `junction.routes.ts`; 400 malformed id, 404 unknown | I | 2 | AUTOMATED_TEST_VERIFIED |
 | API-005 | `POST /api/telemetry/events` | PDF | – | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | API-006 | `POST /api/junctions/:id/commands` | PDF | – | I | 7 | NOT_STARTED |
-| API-007 | `POST /api/controller/ack` | PDF | – | I | 5 | NOT_STARTED |
+| API-007 | `POST /api/controller/ack` | PDF | – | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 | API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | AUTOMATED_TEST_VERIFIED |
 | API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | `@asteasolutions/zod-to-openapi` (OpenAPI 3.1) from the validation schemas (ED-035) | I: `tests/integration/openapi.test.ts`; M | 2 | AUTOMATED_TEST_VERIFIED — Swagger UI "Try it out" also checked in a browser |
 | API-010 | Exported OpenAPI as API docs deliverable | PDF | `npm run openapi:export` → `docs/api/openapi.json`; drift test | I | 2, 14 | IN_PROGRESS — exported and kept in sync from Phase 2; final at submission |

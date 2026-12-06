@@ -8,6 +8,8 @@ import type {
   SignalAspect,
   SyncStatus,
 } from '../../domain/junction/junction.js';
+import type { GoalAspect } from '../../domain/junction/aspects.js';
+import type { GoalSource } from '../../domain/control/junction-control-state.js';
 
 /** Vehicles currently waiting on one approach (COUNT of ACTIVE presences, ED-011). */
 export interface DirectionQueue {
@@ -36,6 +38,17 @@ export interface JunctionRecord {
     readonly faultReason: string | null;
     readonly revision: number;
     readonly updatedAt: Date;
+    readonly goal: {
+      readonly aspect: GoalAspect;
+      readonly source: GoalSource;
+      readonly since: Date;
+    };
+    readonly pendingCommand: {
+      readonly commandId: string;
+      readonly target: SignalAspect;
+      readonly issuedAt: Date;
+      readonly ackDeadline: Date;
+    } | null;
   };
 }
 

@@ -4,10 +4,15 @@ import { createLogger } from './infrastructure/logging/logger.js';
 
 const env = loadEnv();
 const logger = createLogger(env);
-const { app, prisma } = buildApplication(env, logger);
+const application = buildApplication(env, logger);
+const { app, prisma } = application;
 
 const server = app.listen(env.PORT, env.HOST, () => {
   logger.info({ host: env.HOST, port: env.PORT, env: env.NODE_ENV }, 'server listening');
+  // Startup: every junction gets one TICK (initial ALL_RED, overdue deadlines), then the sweep.
+  application.start().catch((error: unknown) => {
+    logger.error({ err: error }, 'control startup failed');
+  });
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {
@@ -36,6 +41,7 @@ function shutdown(signal: NodeJS.Signals): void {
   }, env.SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();
 
+  application.stop();
   server.close((closeError) => {
     void prisma
       .$disconnect()

@@ -571,3 +571,80 @@ necessary assumption.
 - The snapshot gains `queues` (count, emergency count and oldest arrival per direction), and the
   list gains `queued_vehicles`. Both come from one `groupBy` query.
 - **Requirements:** TEL-006, TEL-008, REC-001.
+
+---
+
+## J. Phase 5 implementation decisions (controller simulation and fault handling)
+
+### ED-056 Persisted control state, commands as outbox
+- Migration `20261207002042_controller` adds to `junction_states`: `goal_aspect` (CHECK:
+  resting aspects only), `goal_source`, `goal_since` and `possible_aspects`. It also adds a CHECK
+  that a known actual aspect has a confirmation time.
+- New `controller_commands` table, holding both command history and the outbox. Each row has
+  from/target aspect, status (`PENDING`, `CONFIRMED`, `NACKED`, `TIMED_OUT`, `ABANDONED` or
+  `FAULTED`), issue time, deadline, resolve time and `dispatched_at`.
+- A **partial unique index** allows one PENDING command per junction. Prisma ignores partial
+  indexes, and `migrate diff` stays empty.
+- `JunctionControlService` runs every input inside the junction executor and one transaction:
+  1. load the state;
+  2. run the pure reducer;
+  3. save: resolve the old command, update the state where `revision` still equals the value
+     read, insert the new command, write audit entries.
+
+  After commit it dispatches new commands and arms timers.
+- A dispatch failure leaves the command undispatched. A 1 s maintenance sweep re-sends commands
+  that are still PENDING and undispatched after 2 s, and ticks junctions with overdue deadlines.
+- `sync_status` is written from `syncStatusOf()`.
+- **Requirements:** CON-005, SAF-005, REC-003.
+
+### ED-057 Timers
+- `TimerScheduler` keeps every requested wake-up instant per junction and arms one Node timer
+  for the earliest. Later instants are never lost: an ACK deadline is not hidden behind a
+  clearance wake-up.
+- Timers are armed 1 ms after the instant. An early fire keeps the instant and re-arms.
+- Firing only calls `control.tick(junctionId)`, which goes through the executor.
+- `runAfter` handles delayed feedback and simulator latency.
+- On startup, `start()` ticks every junction once, which issues initial ALL_RED commands and
+  detects overdue deadlines, then starts the sweep. `stop()` clears everything before the pool
+  closes.
+- Tests use a `ManualScheduler` and a `FakeClock` (virtual time), so holds are asserted exactly.
+- **Requirements:** SCH-004, SCH-006.
+
+### ED-058 Simulated controller
+- Configured per junction, in memory, reset on restart. Settings:
+  - `AUTO_ACK` (default, 250 ms latency): executes the command and ACKs with the reported
+    signals.
+  - `MANUAL_ACK`: leaves commands unanswered for `POST /api/controller/ack`.
+  - `online` switch: reports OFFLINE or ONLINE.
+  - one-shot `next_response`: `ACK`, `NACK`, `NO_RESPONSE` (forces a timeout) or `MISREPORT`
+    (reports a wrong but valid aspect).
+- Its answers use the same `handleFeedback` path as HTTP, with audit actor `simulator`.
+- Its types live in the application port `ControllerSimulator`, so the API layer never imports
+  infrastructure.
+- **Requirements:** ARC-004, CTL-010.
+
+### ED-059 Controller feedback classification
+- `command_id` is required for ACK and NACK.
+- Unknown command → 404 `UNKNOWN_COMMAND`. Command belongs to another junction → 409
+  `COMMAND_JUNCTION_MISMATCH`.
+- PENDING command → applied through the state machine. If it arrives at or after the deadline,
+  the timeout wins and it is reported as `IGNORED_LATE`.
+- CONFIRMED + ACK, or NACKED + NACK → `DUPLICATE`, with no state change and no audit.
+- TIMED_OUT → `IGNORED_LATE`; anything else → `IGNORED_STALE`. Both are audited as
+  `FEEDBACK_IGNORED` and never change state.
+- `delay_ms` → 202 `SCHEDULED`, applied later via the scheduler. The command is validated
+  immediately.
+- **Requirements:** CTL-001, CTL-005, CTL-006, CTL-008.
+
+### ED-060 Junction start-up and creation
+- `POST /api/junctions` now applies one TICK (audit actor `api`) before responding. A new
+  junction therefore returns `pending_command: ALL_RED`, `sync_status: AWAITING_CONFIRMATION`
+  and revision 1, and the simulator confirms the command 250 ms later.
+- Existing tests were updated for this intended change: creation now writes two audit entries
+  (`JUNCTION_CREATED`, `COMMAND_ISSUED`).
+- No goal, green or fault-reset endpoint is added in this phase. Greens are driven by scheduling
+  (Phase 6) and operator commands (Phase 7). Full cycles are tested at application level with
+  virtual time.
+- **Mutation check:** bypassing the executor in the control service makes both feedback
+  concurrency tests fail. Reverted.
+- **Requirements:** JUN-001, ED-006.

@@ -9,7 +9,7 @@ import { createTestJunction, postTelemetry, telemetry } from '../support/telemet
 const { app, prisma } = createTestApplication();
 let junctionId: string;
 
-/** JUNCTION_CREATED, then 3 arrivals (NORTH, EAST, NORTH) and 1 clearance (NORTH). */
+/** JUNCTION_CREATED + COMMAND_ISSUED (initial ALL_RED), then 3 arrivals (NORTH, EAST, NORTH) and 1 clearance (NORTH). */
 beforeAll(async () => {
   junctionId = await createTestJunction(app, 'HIST');
   await postTelemetry(app, telemetry(junctionId, { vehicle_id: 'A' })).expect(200);
@@ -42,6 +42,7 @@ describe('GET /api/junctions/:id/history (AUD-001, API-008)', () => {
       'VEHICLE_ARRIVED',
       'VEHICLE_ARRIVED',
       'VEHICLE_ARRIVED',
+      'COMMAND_ISSUED',
       'JUNCTION_CREATED',
     ]);
     const ids = page.entries.map((entry) => BigInt(entry.id));
@@ -61,7 +62,7 @@ describe('GET /api/junctions/:id/history (AUD-001, API-008)', () => {
     expect(
       (await history('?direction=EAST')).entries.map((entry) => entry.details.vehicle_id),
     ).toEqual(['B']);
-    expect((await history('?mode=AUTOMATIC')).entries).toHaveLength(5);
+    expect((await history('?mode=AUTOMATIC')).entries).toHaveLength(6);
     expect((await history('?mode=DEGRADED')).entries).toEqual([]);
   });
 
@@ -87,7 +88,7 @@ describe('GET /api/junctions/:id/history (AUD-001, API-008)', () => {
     const past = new Date(Date.now() - 3_600_000).toISOString();
 
     expect((await history(`?from=${future}`)).entries).toEqual([]);
-    expect((await history(`?from=${past}&to=${future}`)).entries).toHaveLength(5);
+    expect((await history(`?from=${past}&to=${future}`)).entries).toHaveLength(6);
   });
 
   it('returns 404 for an unknown junction', async () => {

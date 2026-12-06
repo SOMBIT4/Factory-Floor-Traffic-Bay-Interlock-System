@@ -5,6 +5,13 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 
 import { ErrorResponseSchema, HealthResponseSchema } from '../api/validators/common.schemas.js';
+import {
+  ControllerAckRequestSchema,
+  ControllerAckResponseSchema,
+  SimulatorParamsSchema,
+  SimulatorStateSchema,
+  SimulatorUpdateSchema,
+} from '../api/validators/controller.schemas.js';
 import { HistoryQuerySchema, HistoryResponseSchema } from '../api/validators/history.schemas.js';
 import {
   CreateJunctionRequestSchema,
@@ -203,12 +210,87 @@ export function buildOpenApiDocument(): OpenApiDocument {
     },
   });
 
+  registry.registerPath({
+    method: 'post',
+    path: '/api/controller/ack',
+    tags: ['Controller'],
+    summary: 'Controller feedback: ACK / NACK of a command, or OFFLINE / ONLINE',
+    description:
+      'ACK means the command was executed; the clearance hold starts at receipt. NACK, a missing ' +
+      'ACK within 3 s, OFFLINE, or reported signals that conflict with each other or with the ' +
+      'command put the junction into DEGRADED with a fail-safe descent to ALL_RED. Feedback for a ' +
+      'command that is no longer pending is audited and ignored (IGNORED_LATE / IGNORED_STALE). ' +
+      'With delay_ms the feedback is applied later (202).',
+    request: {
+      body: {
+        required: true,
+        content: { 'application/json': { schema: ControllerAckRequestSchema } },
+      },
+    },
+    responses: {
+      200: {
+        description: 'Feedback handled',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: ControllerAckResponseSchema } },
+      },
+      202: {
+        description: 'Feedback scheduled (delay_ms)',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: ControllerAckResponseSchema } },
+      },
+      400: errorResponse('Request validation failed', 'VALIDATION_ERROR'),
+      404: errorResponse('Command 6f1c... was never issued', 'UNKNOWN_COMMAND'),
+      409: errorResponse(
+        'Command 6f1c... does not belong to junction JUNCTION_B',
+        'COMMAND_JUNCTION_MISMATCH',
+      ),
+      503: databaseUnavailable,
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/controller/simulator/{junctionId}',
+    tags: ['Controller'],
+    summary: 'Simulated controller settings and recently received commands',
+    request: { params: SimulatorParamsSchema },
+    responses: {
+      200: {
+        description: 'Simulator state',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: SimulatorStateSchema } },
+      },
+      404: errorResponse('Junction JUNCTION_Z was not found', 'JUNCTION_NOT_FOUND'),
+    },
+  });
+
+  registry.registerPath({
+    method: 'put',
+    path: '/api/controller/simulator/{junctionId}',
+    tags: ['Controller'],
+    summary:
+      'Configure the simulated controller (AUTO_ACK / MANUAL_ACK, online, failure injection)',
+    request: {
+      params: SimulatorParamsSchema,
+      body: { required: true, content: { 'application/json': { schema: SimulatorUpdateSchema } } },
+    },
+    responses: {
+      200: {
+        description: 'Updated simulator state',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: SimulatorStateSchema } },
+      },
+      400: errorResponse('Request validation failed', 'VALIDATION_ERROR'),
+      404: errorResponse('Junction JUNCTION_Z was not found', 'JUNCTION_NOT_FOUND'),
+    },
+  });
+
   const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: '3.1.0',
     info: {
       title: 'Factory Floor Traffic & Bay Interlock System API',
-      version: '0.4.0',
+      version: '0.5.0',
       description:
         'Event-driven signal control for internal factory junctions. Clients submit intents ' +
         'and telemetry only; the backend decides signal phases and enforces safety interlocks. ' +
@@ -219,6 +301,10 @@ export function buildOpenApiDocument(): OpenApiDocument {
       { name: 'Junctions', description: 'Junction configuration and state' },
       { name: 'Telemetry', description: 'Vehicle arrivals and clearances' },
       { name: 'Audit', description: 'Append-only history' },
+      {
+        name: 'Controller',
+        description: 'Signal controller feedback and the simulated controller',
+      },
     ],
   });
 }

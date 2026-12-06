@@ -72,6 +72,27 @@ export class ServiceBusyError extends ApplicationError {
   }
 }
 
+/** Controller feedback names a command the system never issued (ED-015, HTTP 404). */
+export class UnknownCommandError extends ApplicationError {
+  readonly code = 'UNKNOWN_COMMAND';
+
+  constructor(readonly commandId: string) {
+    super(`Command ${commandId} was never issued`);
+  }
+}
+
+/** Controller feedback names a command that belongs to another junction (ED-015, HTTP 409). */
+export class CommandJunctionMismatchError extends ApplicationError {
+  readonly code = 'COMMAND_JUNCTION_MISMATCH';
+
+  constructor(
+    readonly commandId: string,
+    readonly junctionId: string,
+  ) {
+    super(`Command ${commandId} does not belong to junction ${junctionId}`);
+  }
+}
+
 /** The same event_id was already used for a different payload (ED-009, HTTP 409). */
 export class EventIdConflictError extends ApplicationError {
   readonly code = 'EVENT_ID_CONFLICT';

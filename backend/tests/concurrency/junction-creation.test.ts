@@ -55,7 +55,9 @@ describe('concurrent junction creation', () => {
     expect(new Set(codes)).toEqual(new Set(['JUNCTION_ALREADY_EXISTS']));
     expect(await prisma.junction.count({ where: { id } })).toBe(1);
     expect(await prisma.junctionState.count({ where: { junctionId: id } })).toBe(1);
-    expect(await prisma.auditLog.count({ where: { junctionId: id } })).toBe(1);
+    // JUNCTION_CREATED + COMMAND_ISSUED (initial ALL_RED) for the single winner only.
+    expect(await prisma.auditLog.count({ where: { junctionId: id } })).toBe(2);
+    expect(await prisma.controllerCommand.count({ where: { junctionId: id } })).toBe(1);
   });
 
   it('creates different junctions in parallel without interference', async () => {
@@ -73,6 +75,11 @@ describe('concurrent junction creation', () => {
 
     expect(responses.map((response) => response.status)).toEqual(Array(10).fill(201));
     expect(await prisma.junction.count({ where: { id: { in: ids } } })).toBe(10);
-    expect(await prisma.auditLog.count({ where: { junctionId: { in: ids } } })).toBe(10);
+    expect(await prisma.auditLog.count({ where: { junctionId: { in: ids } } })).toBe(20);
+    expect(
+      await prisma.controllerCommand.count({
+        where: { junctionId: { in: ids }, status: 'PENDING' },
+      }),
+    ).toBe(10);
   });
 });

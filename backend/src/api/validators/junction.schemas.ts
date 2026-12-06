@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+import { GOAL_SOURCES } from '../../domain/control/junction-control-state.js';
+import { GOAL_ASPECTS } from '../../domain/junction/aspects.js';
+
 import {
   CONTROLLER_STATUSES,
   DEFAULT_TIMING,
@@ -154,6 +157,24 @@ export const JunctionSnapshotSchema = z
         description:
           'What the controller last confirmed. UNKNOWN until the first confirmation; never assumed.',
       }),
+    goal: z
+      .object({
+        aspect: z.enum(GOAL_ASPECTS),
+        source: z.enum(GOAL_SOURCES),
+        since: IsoTimestamp,
+      })
+      .meta({
+        description: 'Where the junction is heading; every step is authorized by the safety kernel',
+      }),
+    pending_command: z
+      .object({
+        command_id: z.string(),
+        target: z.enum(SIGNAL_ASPECTS),
+        issued_at: IsoTimestamp,
+        ack_deadline: IsoTimestamp,
+      })
+      .nullable()
+      .meta({ description: 'Command awaiting controller confirmation (at most one)' }),
     controller_status: z.enum(CONTROLLER_STATUSES),
     sync_status: z.enum(SYNC_STATUSES),
     queues: QueuesSchema,

@@ -76,6 +76,7 @@ model Junction {
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   state           JunctionState?
+  commands        ControllerCommand[]
   auditLogs       AuditLog[]
   telemetryEvents TelemetryEvent[]
   vehicles        Vehicle[]
@@ -166,6 +167,12 @@ model JunctionState {
   controllerStatus ControllerStatus @default(UNKNOWN) @map("controller_status")
   syncStatus       SyncStatus       @default(UNKNOWN) @map("sync_status")
   faultReason      String?          @map("fault_reason") @db.VarChar(500)
+  /// Where the junction is heading (ED-042); restricted to ALL_RED / NS_GREEN / EW_GREEN by a CHECK.
+  goalAspect       SignalAspect     @default(ALL_RED) @map("goal_aspect")
+  goalSource       GoalSource       @default(INITIALIZATION) @map("goal_source")
+  goalSince        DateTime         @default(now()) @map("goal_since") @db.Timestamptz(3)
+  /// While actual is UNKNOWN: aspects the signals might be showing (fail-safe descent, ED-045).
+  possibleAspects  SignalAspect[]   @default([]) @map("possible_aspects")
   revision         Int              @default(0)
   updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -192,4 +199,44 @@ model AuditLog {
   @@index([junctionId, eventType, id(sort: Desc)], map: "audit_logs_junction_event_type_idx")
   @@index([junctionId, occurredAt], map: "audit_logs_junction_occurred_at_idx")
   @@map("audit_logs")
+}
+
+/// Who set the junction's current goal.
+enum GoalSource {
+  INITIALIZATION
+  SCHEDULER
+  EMERGENCY
+  MANUAL
+  RECOVERY
+  FAIL_SAFE
+}
+
+enum CommandStatus {
+  PENDING
+  CONFIRMED
+  NACKED
+  TIMED_OUT
+  ABANDONED
+  FAULTED
+}
+
+/// Every command sent to a signal controller. Doubles as the transactional outbox (CON-005):
+/// a command is inserted in the same transaction as the state that issued it and dispatched
+/// after commit (dispatched_at). A partial unique index allows one PENDING command per junction.
+model ControllerCommand {
+  commandId        String         @id @map("command_id") @db.VarChar(64)
+  junctionId       String         @map("junction_id") @db.VarChar(32)
+  fromAspect       ObservedAspect @map("from_aspect")
+  targetAspect     SignalAspect   @map("target_aspect")
+  status           CommandStatus  @default(PENDING)
+  issuedAt         DateTime       @map("issued_at") @db.Timestamptz(3)
+  ackDeadline      DateTime       @map("ack_deadline") @db.Timestamptz(3)
+  resolvedAt       DateTime?      @map("resolved_at") @db.Timestamptz(3)
+  dispatchedAt     DateTime?      @map("dispatched_at") @db.Timestamptz(3)
+  dispatchAttempts Int            @default(0) @map("dispatch_attempts")
+
+  junction Junction @relation(fields: [junctionId], references: [id], onDelete: Restrict)
+
+  @@index([junctionId, issuedAt], map: "controller_commands_junction_issued_idx")
+  @@map("controller_commands")
 }
