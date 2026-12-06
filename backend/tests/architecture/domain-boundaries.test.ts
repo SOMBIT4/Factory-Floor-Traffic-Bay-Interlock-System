@@ -13,7 +13,18 @@ const eslint = new ESLint({
   overrideConfig: [{ files: ['**/*.ts'], ...tseslint.configs.disableTypeChecked }],
 });
 
-async function boundaryViolations(code: string, filePath: string): Promise<string[]> {
+const DETERMINISM_RULES = new Set([
+  'no-restricted-globals',
+  'no-restricted-properties',
+  'no-restricted-syntax',
+  'no-restricted-imports',
+]);
+
+async function violations(
+  code: string,
+  filePath: string,
+  rules: ReadonlySet<string>,
+): Promise<string[]> {
   const [result] = await eslint.lintText(code, { filePath });
   if (!result) throw new Error('ESLint returned no result');
 
@@ -22,8 +33,12 @@ async function boundaryViolations(code: string, filePath: string): Promise<strin
     throw new Error(`Probe could not be parsed: ${fatal.map((m) => m.message).join('; ')}`);
   }
   return result.messages
-    .filter((message) => message.ruleId === 'no-restricted-imports')
+    .filter((message) => message.ruleId !== null && rules.has(message.ruleId))
     .map((message) => message.message);
+}
+
+function boundaryViolations(code: string, filePath: string): Promise<string[]> {
+  return violations(code, filePath, new Set(['no-restricted-imports']));
 }
 
 const DOMAIN_FILE = 'src/domain/junction/probe.ts';
@@ -66,11 +81,11 @@ describe('domain layer import boundaries', () => {
     expect(violations).toHaveLength(1);
   });
 
-  it('allows imports between domain modules and of Node built-ins such as node:crypto', async () => {
+  it('allows imports between domain modules and deterministic Node built-ins (node:crypto hashing)', async () => {
     const code =
       "import { authorize } from '../safety/kernel.js';\n" +
-      "import { randomUUID } from 'node:crypto';\n" +
-      'export const x = [authorize, randomUUID];';
+      "import { createHash } from 'node:crypto';\n" +
+      'export const x = [authorize, createHash];';
 
     await expect(boundaryViolations(code, DOMAIN_FILE)).resolves.toEqual([]);
   });
@@ -79,5 +94,37 @@ describe('domain layer import boundaries', () => {
     const code = "import express from 'express';\nexport const x = express;";
 
     await expect(boundaryViolations(code, 'src/api/routes/probe.ts')).resolves.toEqual([]);
+  });
+});
+
+/**
+ * SCH-003 / SCH-004: the domain is deterministic. It never reads the clock, generates random
+ * values or schedules timers; time and identifiers are passed in by the caller.
+ */
+describe('domain layer determinism', () => {
+  it.each([
+    ['Date.now()', 'export const t = Date.now();'],
+    ['new Date()', 'export const t = new Date();'],
+    ['new Date(value)', 'export const t = new Date(0);'],
+    ['Math.random()', 'export const r = Math.random();'],
+    ['crypto.randomUUID()', 'export const id = crypto.randomUUID();'],
+    [
+      'randomUUID imported from node:crypto',
+      "import { randomUUID } from 'node:crypto';\nexport const id = randomUUID();",
+    ],
+    ['setTimeout', 'setTimeout(() => undefined, 10);'],
+    ['setInterval', 'setInterval(() => undefined, 10);'],
+    ['performance.now()', 'export const t = performance.now();'],
+    ['process.hrtime', 'export const t = process.hrtime;'],
+  ])('rejects %s', async (_label, code) => {
+    await expect(violations(code, DOMAIN_FILE, DETERMINISM_RULES)).resolves.toHaveLength(1);
+  });
+
+  it('allows the same calls outside the domain (e.g. the application clock)', async () => {
+    const code = 'export const t = Date.now();\nsetTimeout(() => undefined, 10);';
+
+    await expect(
+      violations(code, 'src/infrastructure/clock.ts', DETERMINISM_RULES),
+    ).resolves.toEqual([]);
   });
 });
