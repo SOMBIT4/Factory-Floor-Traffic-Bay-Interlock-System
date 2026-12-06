@@ -15,7 +15,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
 | ARC-001 | REST transport layer | PDF | `backend/src/api/` (routes, validators, serializers, middleware); no business logic | I | 2 | AUTOMATED_TEST_VERIFIED — junction + health routes (Phase 2); further routes per phase |
-| ARC-002 | Framework-agnostic domain, testable without HTTP/browser | PDF | ESLint `no-restricted-imports` on `src/domain/**`; first pure domain module `src/domain/junction/junction.ts` (Phase 2); state machine (Phase 3) | A: `tests/architecture/domain-boundaries.test.ts`; U: `tests/unit/domain/junction.test.ts` | 1–3 | IN_PROGRESS — rule enforced on real domain code; state machine pending |
+| ARC-002 | Framework-agnostic domain, testable without HTTP/browser | PDF | `src/domain/` (junction, safety, control): pure and deterministic; import rule + determinism rule (no clock, randomness or timers) | A: `tests/architecture/domain-boundaries.test.ts`; U; P | 1–3 | AUTOMATED_TEST_VERIFIED |
 | ARC-003 | Junction state + audit persist across restarts | PDF | PostgreSQL 17 + Prisma 7 (`junctions`, `junction_states`, `audit_logs`) | D (container recreate); R (Phase 8) | 2, 8 | IN_PROGRESS — persistence implemented and survives container recreation (Phase 2); crash recovery Phase 8 |
 | ARC-004 | Controller adapter simulating PLCs | PDF | `infrastructure/controller-adapter/` | U, I | 5 | NOT_STARTED |
 | ARC-005 | No hardcoded Junction A | PDF | Junction id always a parameter; `JUNCTION_A` named only in `prisma/seed.ts` | I, review | all | IN_PROGRESS — holds for Phase 2 code; re-checked every phase |
@@ -25,16 +25,16 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Safety invariants (SAF)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| SAF-001 | NS and EW never GREEN simultaneously | PDF | Aspect enum + safety kernel (ED-001/002/003) | U, P | 3 | NOT_STARTED |
-| SAF-002 | GREEN→YELLOW(≥5s)→ALL_RED(≥2s)→GREEN | PDF | Transition graph + minimum holds (ED-003/004) | U, P, E | 3, 5 | NOT_STARTED |
-| SAF-003 | No direct GREEN→GREEN | PDF | Edge absent from graph | U, P | 3 | NOT_STARTED |
+| SAF-001 | NS and EW never GREEN simultaneously | PDF | Aspect enum (conflict unrepresentable) + kernel + report classifier (ED-001/002/040) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3 | AUTOMATED_TEST_VERIFIED — domain level; re-verified end-to-end with the controller (Phase 5) |
+| SAF-002 | GREEN→YELLOW(≥5s)→ALL_RED(≥2s)→GREEN | PDF | Transition graph + clearance holds in the kernel (ED-003/004/041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts`; `npm run simulate` | 3, 5 | IN_PROGRESS — domain verified (unit, property, mutation check); timers/controller wiring Phase 5 |
+| SAF-003 | No direct GREEN→GREEN | PDF | Edge absent from graph (ED-041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3 | AUTOMATED_TEST_VERIFIED — domain level |
 | SAF-004 | Clients submit intents only | PDF | No colour-write endpoint | I, review | 4–7 | NOT_STARTED |
-| SAF-005 | Separate desired_state and actual_state | PDF | Separate columns + sync_status (ED-007) | U, I | 3, 5 | NOT_STARTED |
-| SAF-006 | Divergence / timeout → DEGRADED / FAIL_SAFE | PDF | ED-005, ED-015 | U, I | 5 | NOT_STARTED |
-| SAF-007 | Clearance holds start at confirmed execution | MI | ED-004 | U, I | 5 | NOT_STARTED |
-| SAF-008 | Validate controller-reported states | MI | Reported-signal classifier | U, I | 5 | NOT_STARTED |
-| SAF-009 | No new GREEN while actual unknown / degraded | MI | Kernel precondition | U, P | 3, 5 | NOT_STARTED |
-| SAF-010 | Emergency/manual/retries/concurrency never bypass clearance | PDF, MI | Single kernel path | U, P, C | 3, 7 | NOT_STARTED |
+| SAF-005 | Separate desired_state and actual_state | PDF | goal / desired / actual in `JunctionControlState`; derived sync status (ED-007/043/044) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts`; I (Phase 2 columns) | 3, 5 | IN_PROGRESS — domain verified; persistence of new fields Phase 5 |
+| SAF-006 | Divergence / timeout → DEGRADED / FAIL_SAFE | PDF | Reducer faults: ACK timeout, NACK, OFFLINE, report conflict/mismatch/invalid (ED-005/015/045) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 5 | IN_PROGRESS — domain verified; controller wiring Phase 5 |
+| SAF-007 | Clearance holds start at confirmed execution | MI | `actualSince` = ACK receipt; kernel measures holds from it (ED-004) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 5 | IN_PROGRESS — domain verified; Phase 5 wiring |
+| SAF-008 | Validate controller-reported states | MI | `classifyReportedSignals` (VALID / CONFLICT / INVALID); mismatches are faults (ED-045) | U: `tests/unit/domain/signals.test.ts`, state machine; P | 3, 5 | IN_PROGRESS — domain verified; ACK endpoint Phase 5 |
+| SAF-009 | No new GREEN while actual unknown / degraded | MI | Kernel preconditions (ED-041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED — domain level |
+| SAF-010 | Emergency/manual/retries/concurrency never bypass clearance | PDF, MI | Single kernel path: every command is a planner step authorized by `authorize()`; sources only set goals (ED-042) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 7 | IN_PROGRESS — single path in place; emergency/manual sources Phase 7 |
 
 ## Telemetry (TEL)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -58,8 +58,8 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 |---|---|---|---|---|---|---|
 | SCH-001 | Score by queue, priority, wait, starvation | PDF | ED-012 | U | 6 | NOT_STARTED |
 | SCH-002 | Formula documented | PDF | README §2 | doc | 6 | NOT_STARTED |
-| SCH-003 | Deterministic decisions | PDF | Pure function + injected clock | U, P | 6 | NOT_STARTED |
-| SCH-004 | No blocking sleep; non-blocking timers | PDF | TimerService enqueues TICKs | U, review | 5–6 | NOT_STARTED |
+| SCH-003 | Deterministic decisions | PDF | Pure reducer, injected time and ids, determinism lint rule (ED-046) | A; P (replay determinism) | 3, 6 | IN_PROGRESS — state machine deterministic; scheduler Phase 6 |
+| SCH-004 | No blocking sleep; non-blocking timers | PDF | Domain returns `SCHEDULE_WAKEUP` effects; timers forbidden in domain (ED-046); TimerService Phase 5 | A, review | 3, 5–6 | IN_PROGRESS |
 | SCH-005 | Min/max green + hysteresis | ENG | ED-012 | U | 6 | NOT_STARTED |
 | SCH-006 | Stale/duplicate timer callbacks harmless | MI | ED-017 | U, C | 5–6 | NOT_STARTED |
 
@@ -115,7 +115,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | AUD-003 | Immutable audit log | PDF | ED-019: statement-level triggers reject UPDATE/DELETE/TRUNCATE; no modify API | I: `tests/integration/audit-immutability.test.ts` | 2 | AUTOMATED_TEST_VERIFIED — database-level protection; history API in Phase 4 |
 | AUD-004 | Audit survives restarts | PDF | PostgreSQL | R | 8 | NOT_STARTED |
 | AUD-005 | Time range + pagination | MI | from/to/limit/cursor | I | 8 | NOT_STARTED |
-| AUD-006 | Records explain why | MI | details JSONB | review | 4–8 | NOT_STARTED |
+| AUD-006 | Records explain why | MI | Domain `RECORD` effects with details (goal source, fault, unmet preconditions…) | U | 3–8 | IN_PROGRESS — records produced by the domain; persisted from Phase 5 |
 | REC-001 | Persist mode, queues, audit | PDF | Tables + columns | R | 2–8 | IN_PROGRESS — mode, desired/actual, audit persisted (Phase 2); queues Phase 4 |
 | REC-002 | README: mid-transition crash design | PDF | README §3 | doc | 8 | NOT_STARTED |
 | REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states etc. | R | 3–8 | NOT_STARTED |

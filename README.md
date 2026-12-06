@@ -34,15 +34,15 @@ factory-traffic-interlock/
 │   ├── src/
 │   │   ├── api/            routes, validators (Zod), serializers, middleware
 │   │   ├── application/    use cases, ports, application errors
-│   │   ├── domain/         pure TypeScript domain (no framework/database imports)
+│   │   ├── domain/         pure, deterministic domain: junction/, safety/ (kernel, graph), control/ (state machine)
 │   │   ├── infrastructure/ Prisma client and repositories, logging
 │   │   ├── documentation/  OpenAPI document builder
 │   │   ├── config/         validated environment
 │   │   ├── composition-root.ts, app.ts, server.ts
 │   │   └── generated/      Prisma client (generated, not committed)
 │   ├── prisma/         schema, migrations, seed
-│   ├── scripts/        OpenAPI export, test-database reset
-│   └── tests/          unit/, integration/, concurrency/, architecture/
+│   ├── scripts/        OpenAPI export, test-database reset, state-machine simulation
+│   └── tests/          unit/, property/, integration/, concurrency/, architecture/
 ├── frontend/           Next.js operator console
 ├── docker/postgres/    database initialisation scripts
 ├── docs/               requirements, engineering decisions, api/openapi.json
@@ -120,6 +120,11 @@ before `dev`, `build`, `typecheck`, `lint` and `test` (`npm run prisma:generate`
 | `npm run test:integration` | ✓ real PostgreSQL | – |
 | `npm run build` | ✓ | ✓ |
 | `npm run openapi:export` | ✓ writes `docs/api/openapi.json` | – |
+| `npm run simulate` | ✓ prints a timed state-machine trace (no database) | – |
+
+Property tests run 300 random sequences by default. For a heavier run, set `FC_NUM_RUNS`
+(e.g. `$env:FC_NUM_RUNS=5000; npm run test:unit`). To replay a failure, set `FC_SEED` to the
+seed fast-check prints.
 
 ### Environment variables
 
@@ -174,13 +179,60 @@ commit. Designed for a single backend instance.
 
 ## 2. Scheduling & State Machine
 
-*Planned design (approved); implementation in progress.* Details: `docs/engineering-decisions.md`
-ED-001 to ED-014.
+*State machine and safety kernel implemented (pure domain, `backend/src/domain/`); scheduling is
+the approved design, implemented in a later phase.* Details: `docs/engineering-decisions.md`
+ED-001 to ED-014 and ED-040 to ED-046.
 
-Signal aspects `ALL_RED, NS_GREEN, NS_YELLOW, EW_GREEN, EW_YELLOW`; mandatory
-GREEN → YELLOW (≥ 5 s) → ALL_RED (≥ 2 s) → GREEN, timed from confirmed controller execution.
-Scoring per waiting vehicle: `10 + priority(type) + min(wait_s, 300)`, with starvation protection
-after 45 s, min/max green and hysteresis.
+**Signal model.** NORTH+SOUTH form the NS axis and EAST+WEST the EW axis. The junction shows one
+of five aspects: `ALL_RED, NS_GREEN, NS_YELLOW, EW_GREEN, EW_YELLOW`. Conflicting greens cannot
+even be represented, and at most one axis is ever non-red.
+
+**Transition graph.** These are the only transitions that can be commanded:
+
+```text
+          ┌──────────────► NS_GREEN ──► NS_YELLOW ──┐
+ALL_RED ──┤                                          ├──► ALL_RED
+          └──────────────► EW_GREEN ──► EW_YELLOW ──┘
+UNKNOWN ──► ALL_RED, or the yellow of an axis that may be active (fail-safe descent)
+```
+
+GREEN→GREEN, GREEN→ALL_RED (skipping yellow) and YELLOW→GREEN are impossible.
+
+**Safety kernel.** Every command, whether automatic, emergency, manual, recovery or fail-safe,
+is one step authorized by `authorize(state, target, now)` against the **confirmed** actual
+state. It refuses:
+- a second command while one is unconfirmed;
+- any command to an OFFLINE controller;
+- green while the junction is DEGRADED, the actual state is UNKNOWN, or the controller is not
+  confirmed ONLINE;
+- any edge outside the graph;
+- any step before the clearance has elapsed: yellow is held at least `yellow_ms` (≥ 5 s) and
+  all-red at least `all_red_ms` (≥ 2 s), both counted from the controller's ACK.
+
+Minimum and maximum green are scheduling policy, not interlocks.
+
+**State machine.** It is a pure reducer: `(state, event, {now, ids}) → {state, effects}`.
+- **Events:** goal requests, time ticks, controller ACK/NACK (with optional reported signals),
+  ONLINE/OFFLINE, and fault reset.
+- **Effects:** issue a command, schedule a wake-up, and record an audit fact.
+- **Fail-safe:** an ACK timeout (3 s), a NACK, OFFLINE, or a conflicting or mismatching report
+  makes the junction DEGRADED. The actual state becomes UNKNOWN, and the junction descends to
+  ALL_RED through the yellow of any axis that might be active. Greens are refused until an
+  operator reset, which is accepted only once the controller is ONLINE, ALL_RED is confirmed
+  and nothing is pending.
+- **Determinism:** the domain cannot read the clock, generate random values or start timers.
+  A lint rule forbids it, and an architecture test proves the rule works.
+
+**Verification.** Unit tests cover every edge and every denial at its exact boundary.
+fast-check property tests run thousands of random sequences of goals, clock jumps, correct,
+late, forged or conflicting controller feedback, outages and resets, and check every safety
+invariant after every event. A mutation check confirmed the tests fail when a hold is
+shortened, a forbidden edge is added or the fail-safe rule is removed. `npm run simulate`
+prints timed traces of normal operation and fault handling.
+
+**Scheduling (planned).** Score per waiting vehicle is `10 + priority(type) + min(wait_s, 300)`,
+with starvation protection after 45 s, min/max green and hysteresis. The scheduler will only set
+goals; the state machine and kernel above decide when the signals actually change.
 
 ## 3. Crash Recovery Protocol
 
@@ -208,7 +260,7 @@ junction).
 | Swagger UI `/api-docs`, OpenAPI `/api-docs.json` (generated from the Zod schemas) | Done |
 | Error envelope, request ids, structured logs, append-only audit log (database triggers) | Done |
 | Test-database guard; unit, integration and concurrency tests | Done |
-| Signal state machine and safety kernel | Next |
+| Signal state machine and safety kernel (pure domain, unit + property tests, `npm run simulate`) | Done (not yet connected to the API or database; wired with the controller simulation) |
 | Telemetry, controller simulation, scheduling, emergency/manual, crash recovery | Not started |
 | Operator console | Not started (initialization screen only) |
 

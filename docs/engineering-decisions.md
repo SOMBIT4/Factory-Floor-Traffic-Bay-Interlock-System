@@ -347,3 +347,124 @@ necessary assumption.
 ### ED-039 Logger location
 - The Pino logger lives in `src/infrastructure/logging/logger.ts` (the plan said `src/shared/`):
   it is an infrastructure concern, and keeping it there lets the domain rule forbid `pino`.
+
+---
+
+## H. Phase 3 implementation decisions (domain engine and safety state machine)
+
+### ED-040 Domain structure and signal vocabulary
+- `src/domain/junction/`: vocabulary (`junction.ts`), axis helpers (`aspects.ts`), and the
+  controller-report classifier (`reported-signals.ts`).
+- `src/domain/safety/`: transition graph and safety kernel.
+- `src/domain/control/`: control state, events, effects, planner and the state machine.
+- Goals are restricted to `ALL_RED | NS_GREEN | EW_GREEN`; yellow is only ever a transition step.
+- Reported per-direction colours are untrusted. `VALID` only if both directions of each axis
+  agree, no colour is UNKNOWN, and at most one axis is non-red. Otherwise the report is
+  `CONFLICT` (both axes non-red) or `INVALID` (split axis, UNKNOWN colour).
+- **Requirements:** SAF-001, SAF-008.
+
+### ED-041 Safety kernel rules
+- `authorize(state, target, now)` checks, in order:
+  1. `COMMAND_IN_FLIGHT`
+  2. `CONTROLLER_NOT_ONLINE` (OFFLINE refuses everything)
+  3. For a green target: `JUNCTION_DEGRADED`, `ACTUAL_STATE_UNKNOWN`, `CONTROLLER_NOT_ONLINE`
+     (green needs a confirmed ONLINE controller)
+  4. `ALREADY_IN_TARGET`
+  5. `INVALID_TRANSITION`
+  6. `CLEARANCE_NOT_ELAPSED`, which carries `earliestAt`
+- Holds are measured from `actualSince` (ACK receipt): yellow → `yellow_ms`,
+  all-red → `all_red_ms`, green → 0.
+- Minimum and maximum green are **not** interlocks. They are scheduling policy (ED-012), and
+  emergency may cut minimum green (ED-013); clearance is never shortened.
+- A known actual aspect without a confirmation time is refused (fail closed).
+- **Requirements:** SAF-002, SAF-003, SAF-007, SAF-009.
+
+### ED-042 Goal vs. desired; one path for every command source
+- `goal` is where the junction is heading, plus its source: INITIALIZATION, SCHEDULER,
+  EMERGENCY, MANUAL, RECOVERY or FAIL_SAFE.
+- `desiredAspect` is the last single step commanded; `actualAspect` is the last step confirmed.
+- Command sources never pick signal steps. They only set the goal. The planner proposes the
+  next step on the graph and the kernel authorizes it. This is why emergency, manual, retries
+  and recovery cannot bypass clearance (SAF-010).
+- **Requirements:** SAF-005, SAF-010.
+
+### ED-043 Time and identifiers are injected
+- The domain uses `Instant` = epoch milliseconds (number). Conversion to and from database
+  timestamps happens at the infrastructure boundary (Phase 5).
+- Command IDs come from a caller-supplied `nextCommandId()`. Tests use a counter
+  (`cmd-1`, `cmd-2`, …), and the application will use UUIDs.
+- The ACK timeout (3000 ms, ED-015) is part of `ControlPolicy`, passed in with the context.
+- **Requirements:** SCH-003.
+
+### ED-044 Sync status is derived
+- `syncStatusOf(state)`:
+  - pending command → `AWAITING_CONFIRMATION`
+  - actual equals desired → `IN_SYNC`
+  - DEGRADED → `DIVERGED`
+  - otherwise (a new junction) → `UNKNOWN`
+- It is computed, never set by hand, so it cannot contradict the facts. The `sync_status`
+  column is written from this function when the state machine is persisted (Phase 5).
+- **Requirements:** SAF-005.
+
+### ED-045 Fault handling and fail-safe descent (refines ED-003, ED-005, ED-015, ED-018)
+- **Faults:**
+  - ACK timeout at or after `ackDeadline`; an ACK arriving at the deadline is late, so the
+    timeout wins
+  - NACK
+  - controller OFFLINE
+  - a report that conflicts with itself, is invalid, or doesn't match the command
+- **What a fault does:**
+  - mode becomes DEGRADED and `fault_reason` is set
+  - actual becomes UNKNOWN, and `possibleAspects` records the last confirmed aspect, the
+    pending target and any aspects the report showed
+  - the pending command is dropped, with COMMAND_ABANDONED recorded on OFFLINE
+  - the goal becomes ALL_RED with source FAIL_SAFE
+- **NACK is treated conservatively** (actual UNKNOWN), because a rejected command may have been
+  partly applied.
+- **Descent from UNKNOWN:**
+  - if exactly one axis may be active, go through that axis's yellow, then ALL_RED, each with
+    full clearance from a fresh confirmation;
+  - if both may be active (a conflicting report), go straight to ALL_RED;
+  - if none may be (a new junction, which ED-006 assumes is in its power-on fail-safe), go to
+    ALL_RED.
+- No commands are sent while OFFLINE. Coming back ONLINE resumes the descent but never leaves
+  DEGRADED (ED-016).
+- **Fault reset** requires a confirmed ONLINE controller, confirmed ALL_RED and no pending
+  command. Otherwise it is refused with `RECOVERY_PRECONDITIONS_NOT_MET` and the unmet
+  conditions. On success: mode AUTOMATIC, goal ALL_RED with source RECOVERY. A reset when not
+  degraded returns `NOT_DEGRADED` and changes nothing.
+- Feedback for a command that isn't pending is recorded as `FEEDBACK_IGNORED` (reason
+  `NOT_PENDING` or `LATE`) and never changes state. Telling stale feedback apart from unknown
+  feedback needs command history and comes in Phase 5.
+- **Requirements:** SAF-006, SAF-008, CTL-002, CTL-003, CTL-004, CTL-007, CTL-008, CTL-009
+  (domain logic only).
+
+### ED-046 Determinism enforced by lint
+- For `src/domain/**`, ESLint forbids:
+  - `Date.now`, `new Date(...)`, `Math.random`, `crypto.randomUUID`, `process.hrtime`;
+  - `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`, `performance`;
+  - importing `randomUUID`, `randomBytes`, `randomInt` or `getRandomValues` from `node:crypto`
+    or `crypto`.
+- Hashing (e.g. `createHash`) is still allowed. The architecture test proves each rule with
+  probe files.
+- One existing architecture test was updated: it used `randomUUID` as its example of an allowed
+  `node:crypto` import, and now uses `createHash`.
+- The domain schedules nothing itself; it returns `SCHEDULE_WAKEUP` effects, which the
+  application turns into timers that only enqueue TICKs (Phase 5).
+- **Requirements:** SCH-003, SCH-004, ARC-002.
+
+### ED-047 Phase 3 scope and verification
+- Pure domain only: no migration and no API change. The new state fields (goal, pending command,
+  possible aspects) are persisted when the state machine is connected to commands and ACKs in
+  Phase 5.
+- New dev dependency: `fast-check` **4.11.0**, exact pin (approved in ED-022). Prisma tooling
+  keeps its own nested fast-check 3.x through `effect`, with no conflict. `npm audit` reports 0.
+- Property tests check nine invariants after every event, plus determinism, liveness (a
+  responsive controller reaches any goal) and a vacuity guard (the generator must reach fault,
+  reset and both-axis paths). `FC_NUM_RUNS` and `FC_SEED` control runs and reproduce failures.
+- **Mutation check** (manual, during development): each of these deliberate bugs was caught by
+  the suite, then reverted.
+  - holds shortened by 1 s
+  - green allowed while DEGRADED
+  - a GREEN→ALL_RED edge added
+  - the yellow-descent rule removed
