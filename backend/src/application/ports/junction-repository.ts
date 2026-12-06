@@ -1,0 +1,57 @@
+import type {
+  ControllerStatus,
+  InitialJunctionState,
+  JunctionTiming,
+  ObservedAspect,
+  OperatingMode,
+  SignalAspect,
+  SyncStatus,
+} from '../../domain/junction/junction.js';
+
+/** Persisted junction with its current control state (read model). */
+export interface JunctionRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly timing: JunctionTiming;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly state: {
+    readonly mode: OperatingMode;
+    readonly desiredAspect: SignalAspect;
+    readonly desiredSince: Date;
+    readonly actualAspect: ObservedAspect;
+    readonly actualSince: Date | null;
+    readonly controllerStatus: ControllerStatus;
+    readonly syncStatus: SyncStatus;
+    readonly faultReason: string | null;
+    readonly revision: number;
+    readonly updatedAt: Date;
+  };
+}
+
+export interface NewJunction {
+  readonly id: string;
+  readonly name: string;
+  readonly timing: JunctionTiming;
+  readonly initialState: InitialJunctionState;
+}
+
+export interface AuditEntry {
+  readonly eventType: string;
+  readonly actor: string;
+  readonly mode?: OperatingMode;
+  readonly details: Readonly<Record<string, unknown>>;
+  readonly requestId?: string;
+}
+
+export interface JunctionRepository {
+  /**
+   * Atomically inserts the junction, its initial state and the audit entry.
+   * Throws JunctionAlreadyExistsError if the identifier is taken. The primary key enforces
+   * this, so concurrent creators cannot both succeed.
+   */
+  create(junction: NewJunction, audit: AuditEntry): Promise<JunctionRecord>;
+  findById(id: string): Promise<JunctionRecord | null>;
+  /** All junctions ordered by identifier. */
+  list(): Promise<JunctionRecord[]>;
+}

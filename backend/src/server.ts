@@ -1,42 +1,56 @@
-import { createApp } from './app.js';
+import { buildApplication } from './composition-root.js';
 import { loadEnv } from './config/env.js';
+import { createLogger } from './infrastructure/logging/logger.js';
 
 const env = loadEnv();
-const app = createApp();
+const logger = createLogger(env);
+const { app, prisma } = buildApplication(env, logger);
 
 const server = app.listen(env.PORT, env.HOST, () => {
-  console.info(`[server] listening on http://${env.HOST}:${String(env.PORT)} (${env.NODE_ENV})`);
+  logger.info({ host: env.HOST, port: env.PORT, env: env.NODE_ENV }, 'server listening');
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {
-  console.error(`[server] failed to start: ${error.code ?? ''} ${error.message}`);
+  logger.fatal({ code: error.code, message: error.message }, 'server failed to start');
   process.exit(1);
 });
 
 let shuttingDown = false;
 
 /**
- * Graceful shutdown: stop accepting new connections, let in-flight requests finish,
- * then exit. A hard deadline guarantees the container stops even if a connection hangs.
+ * Graceful shutdown: stop accepting connections, let in-flight requests finish, close the
+ * database pool, then exit. A hard deadline guarantees the container stops even if a
+ * connection hangs.
  */
 function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.info(`[server] ${signal} received, shutting down`);
+  logger.info({ signal }, 'shutdown started');
 
   const forceExit = setTimeout(() => {
-    console.error(`[server] shutdown exceeded ${String(env.SHUTDOWN_TIMEOUT_MS)}ms, forcing exit`);
+    logger.error(
+      { timeoutMs: env.SHUTDOWN_TIMEOUT_MS },
+      'shutdown deadline exceeded, forcing exit',
+    );
     process.exit(1);
   }, env.SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();
 
-  server.close((error) => {
-    if (error) {
-      console.error(`[server] error while closing: ${error.message}`);
-      process.exit(1);
-    }
-    console.info('[server] shutdown complete');
-    process.exit(0);
+  server.close((closeError) => {
+    void prisma
+      .$disconnect()
+      .then(() => {
+        if (closeError) {
+          logger.error({ message: closeError.message }, 'error while closing the HTTP server');
+          process.exit(1);
+        }
+        logger.info('shutdown complete');
+        process.exit(0);
+      })
+      .catch((error: unknown) => {
+        logger.error({ message: String(error) }, 'error while closing the database pool');
+        process.exit(1);
+      });
   });
   server.closeIdleConnections();
 }

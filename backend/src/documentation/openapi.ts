@@ -1,0 +1,156 @@
+import {
+  OpenAPIRegistry,
+  OpenApiGeneratorV31,
+  type ResponseConfig,
+} from '@asteasolutions/zod-to-openapi';
+
+import { ErrorResponseSchema, HealthResponseSchema } from '../api/validators/common.schemas.js';
+import {
+  CreateJunctionRequestSchema,
+  JunctionIdParamsSchema,
+  JunctionListResponseSchema,
+  JunctionSnapshotSchema,
+} from '../api/validators/junction.schemas.js';
+
+type OpenApiDocument = ReturnType<OpenApiGeneratorV31['generateDocument']>;
+
+function errorResponse(description: string, code: string): ResponseConfig {
+  return {
+    description,
+    content: {
+      'application/json': {
+        schema: ErrorResponseSchema,
+        example: {
+          error: { code, message: description, request_id: '0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d' },
+        },
+      },
+    },
+  };
+}
+
+const databaseUnavailable = errorResponse(
+  'The database is temporarily unavailable; retry later',
+  'SERVICE_UNAVAILABLE',
+);
+
+const requestIdHeader = {
+  'X-Request-Id': {
+    description: 'Request correlation id (echoes a valid incoming X-Request-Id)',
+    schema: { type: 'string' as const },
+  },
+};
+
+/**
+ * Builds the OpenAPI 3.1 document from the same Zod schemas that validate requests, so the
+ * documentation cannot drift from the implementation (API-009). Only implemented endpoints
+ * are registered.
+ */
+export function buildOpenApiDocument(): OpenApiDocument {
+  const registry = new OpenAPIRegistry();
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/health',
+    tags: ['System'],
+    summary: 'Service health including database readiness',
+    responses: {
+      200: {
+        description: 'Service and database are available',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: HealthResponseSchema } },
+      },
+      503: {
+        description: 'A dependency (the database) is unavailable',
+        headers: requestIdHeader,
+        content: {
+          'application/json': {
+            schema: HealthResponseSchema,
+            example: { status: 'unavailable', checks: { database: 'down' } },
+          },
+        },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/junctions',
+    tags: ['Junctions'],
+    summary: 'List all junctions (summary view, ordered by id)',
+    responses: {
+      200: {
+        description: 'All junctions',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: JunctionListResponseSchema } },
+      },
+      503: databaseUnavailable,
+    },
+  });
+
+  registry.registerPath({
+    method: 'post',
+    path: '/api/junctions',
+    tags: ['Junctions'],
+    summary: 'Create and configure a junction',
+    description:
+      'Creates a junction in its fail-safe initial state: mode AUTOMATIC, desired ALL_RED, ' +
+      'actual UNKNOWN until the controller confirms. Clearance times may only be raised above ' +
+      'the safety minimums (yellow 5000 ms, all-red 2000 ms). The creation is audited.',
+    request: {
+      body: {
+        required: true,
+        content: { 'application/json': { schema: CreateJunctionRequestSchema } },
+      },
+    },
+    responses: {
+      201: {
+        description: 'Junction created',
+        headers: {
+          ...requestIdHeader,
+          Location: { description: 'URL of the new junction', schema: { type: 'string' } },
+        },
+        content: { 'application/json': { schema: JunctionSnapshotSchema } },
+      },
+      400: errorResponse('Request validation failed', 'VALIDATION_ERROR'),
+      409: errorResponse('Junction JUNCTION_B already exists', 'JUNCTION_ALREADY_EXISTS'),
+      413: errorResponse('Request body exceeds the 16 KB limit', 'PAYLOAD_TOO_LARGE'),
+      415: errorResponse('Content-Type must be application/json', 'UNSUPPORTED_MEDIA_TYPE'),
+      503: databaseUnavailable,
+    },
+  });
+
+  registry.registerPath({
+    method: 'get',
+    path: '/api/junctions/{junctionId}',
+    tags: ['Junctions'],
+    summary: 'Current state snapshot of one junction',
+    request: { params: JunctionIdParamsSchema },
+    responses: {
+      200: {
+        description: 'Junction snapshot',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: JunctionSnapshotSchema } },
+      },
+      400: errorResponse('Request validation failed', 'VALIDATION_ERROR'),
+      404: errorResponse('Junction JUNCTION_Z was not found', 'JUNCTION_NOT_FOUND'),
+      503: databaseUnavailable,
+    },
+  });
+
+  const generator = new OpenApiGeneratorV31(registry.definitions);
+  return generator.generateDocument({
+    openapi: '3.1.0',
+    info: {
+      title: 'Factory Floor Traffic & Bay Interlock System API',
+      version: '0.2.0',
+      description:
+        'Event-driven signal control for internal factory junctions. Clients submit intents ' +
+        'and telemetry only; the backend decides signal phases and enforces safety interlocks. ' +
+        'Every error uses the ErrorResponse envelope.',
+    },
+    tags: [
+      { name: 'System', description: 'Operational endpoints' },
+      { name: 'Junctions', description: 'Junction configuration and state' },
+    ],
+  });
+}
