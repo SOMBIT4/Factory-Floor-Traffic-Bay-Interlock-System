@@ -1,6 +1,6 @@
 import type { ErrorRequestHandler, Request, RequestHandler, Response } from 'express';
 
-import { ApplicationError, InvalidJunctionConfigurationError } from '../../application/errors.js';
+import { ApplicationError, DomainValidationError } from '../../application/errors.js';
 import { HttpError } from '../http-errors.js';
 import type { ErrorDetail, ErrorResponse } from '../validators/common.schemas.js';
 import { requestIdOf } from './request-logging.js';
@@ -10,7 +10,9 @@ const APPLICATION_ERROR_STATUS: Readonly<Record<string, number>> = {
   VALIDATION_ERROR: 400,
   JUNCTION_NOT_FOUND: 404,
   JUNCTION_ALREADY_EXISTS: 409,
+  EVENT_ID_CONFLICT: 409,
   SERVICE_UNAVAILABLE: 503,
+  SERVICE_BUSY: 503,
 };
 
 /** Errors raised by express.json() (body-parser) carry a `type` and a 4xx `status`. */
@@ -48,7 +50,7 @@ function fromBodyParser(error: BodyParserError): HttpError {
 
 function toHttpError(error: unknown): HttpError | undefined {
   if (error instanceof HttpError) return error;
-  if (error instanceof InvalidJunctionConfigurationError) {
+  if (error instanceof DomainValidationError) {
     const details: ErrorDetail[] = error.fields.map((field) => ({
       location: 'body',
       path: field.path,

@@ -12,6 +12,8 @@ import type {
 } from '../../../src/application/ports/junction-repository.js';
 import { CreateJunction } from '../../../src/application/use-cases/create-junction.js';
 
+const EMPTY_QUEUE = { count: 0, emergencyCount: 0, oldestArrivalAt: null };
+
 /** In-memory repository: records what the use case asked it to persist. */
 class FakeJunctionRepository implements JunctionRepository {
   readonly created: { junction: NewJunction; audit: AuditEntry }[] = [];
@@ -28,6 +30,12 @@ class FakeJunctionRepository implements JunctionRepository {
       timing: junction.timing,
       createdAt: now,
       updatedAt: now,
+      queues: {
+        NORTH: EMPTY_QUEUE,
+        SOUTH: EMPTY_QUEUE,
+        EAST: EMPTY_QUEUE,
+        WEST: EMPTY_QUEUE,
+      },
       state: {
         ...junction.initialState,
         desiredSince: now,
@@ -41,6 +49,10 @@ class FakeJunctionRepository implements JunctionRepository {
 
   findById(): Promise<JunctionRecord | null> {
     return Promise.resolve(null);
+  }
+
+  exists(id: string): Promise<boolean> {
+    return Promise.resolve(this.created.some((entry) => entry.junction.id === id));
   }
 
   list(): Promise<JunctionRecord[]> {

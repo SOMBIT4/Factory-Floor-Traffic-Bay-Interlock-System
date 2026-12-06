@@ -121,6 +121,7 @@ before `dev`, `build`, `typecheck`, `lint` and `test` (`npm run prisma:generate`
 | `npm run build` | ✓ | ✓ |
 | `npm run openapi:export` | ✓ writes `docs/api/openapi.json` | – |
 | `npm run simulate` | ✓ prints a timed state-machine trace (no database) | – |
+| `npm run telemetry:burst` | ✓ parallel duplicate/arrival/clearance burst against a running API (`-- --junction J --vehicles N --url U`) | – |
 
 Property tests run 300 random sequences by default. For a heavier run, set `FC_NUM_RUNS`
 (e.g. `$env:FC_NUM_RUNS=5000; npm run test:unit`). To replay a failure, set `FC_SEED` to the
@@ -161,21 +162,65 @@ the same checks. Normal test runs do not need it.
 
 ## 1. Architecture & Concurrency Strategy
 
-*Layering and persistence implemented; concurrency strategy is the approved design, implemented
-from Phase 4.*
+*Layering, persistence and the concurrency strategy for telemetry are implemented. Controller
+feedback, timers and operator commands join the same mechanism in later phases. The
+transactional outbox for controller commands is still planned.*
 
-Modular monolith with four layers. **Transport** (`api/`: routes, Zod validation, serialization,
-errors, Swagger) has no business logic. **Application** (`application/`: use cases, transactions,
-per-junction serialization, transactional outbox). **Domain** (`domain/`: pure TypeScript
-state machine, safety kernel, scheduling, arbitration — no Express, Prisma or HTTP imports,
-enforced by ESLint and an architecture test). **Infrastructure** (Prisma repositories, timers,
-simulated controller adapter).
+**Layers (modular monolith).** Code is split into four layers:
+- **Transport** (`api/`): routes, Zod validation, serialization, errors and Swagger, with no
+  business logic.
+- **Application** (`application/`): use cases, ports, and orchestration of transactions and the
+  executor.
+- **Domain** (`domain/`): pure, deterministic TypeScript for the state machine, safety kernel,
+  vehicle presence and (later) scheduling. It has no Express, Prisma, HTTP, clock or timer
+  imports; ESLint and an architecture test enforce this.
+- **Infrastructure:** Prisma repositories, the executor, the clock, and (later) timers and the
+  simulated controller.
 
-Concurrency: every mutation for a junction (telemetry, operator command, controller feedback,
-timer tick, recovery) runs through a per-junction serial executor inside a database transaction
-with an optimistic `revision` check; database uniqueness constraints back up idempotency;
-controller commands are written to an outbox in the same transaction and dispatched after
-commit. Designed for a single backend instance.
+**Concurrency strategy.** Telemetry events can arrive milliseconds apart, duplicated, out of
+order, or for the same vehicle at once. Five layers of protection keep the data correct:
+
+1. **Per-junction serial executor.** Every write for a junction runs through
+   `JunctionExecutor.run(junctionId, task)`, a FIFO promise chain per junction. Tasks for one
+   junction never overlap, while different junctions run in parallel. Idle chains are removed. A
+   junction with 1,000 queued tasks answers 503 `SERVICE_BUSY` instead of growing without bound.
+2. **One transaction per event.** Inside the task, the event row, the vehicle's presence row and
+   the audit entry are written in a single database transaction. They commit together or not at
+   all. State is re-read inside the transaction, never cached between requests.
+3. **Database uniqueness as a backstop.** `event_id` is a primary key, and so is
+   `(junction_id, vehicle_id)` on vehicles. If two requests with the same `event_id` race (for
+   example, sent to two different junctions), the loser's insert fails. It then reloads the
+   winner's stored outcome and answers duplicate, or 409 if the payload differs.
+4. **Optimistic guard on vehicle rows.** A vehicle row is only updated if its sequence number is
+   still the one that was read. With the executor bypassed in a deliberate mutation test, racing
+   writes were refused with errors rather than silently corrupting state.
+5. **Derived queues.** Queue length is `COUNT` of active vehicles per direction, never a counter
+   that is incremented or decremented. It cannot drift or go negative.
+
+Concurrency tests send real parallel HTTP requests:
+- 10 identical events give 1 applied and 9 duplicates;
+- 10 conflicting payloads with one `event_id` give 1 applied and 9 × 409;
+- 50 simultaneous arrivals are all counted;
+- shuffled arrivals and clearances end with an empty queue;
+- 20 out-of-order events for one vehicle end in its highest-sequence state;
+- two junctions under load stay independent.
+
+`npm run telemetry:burst` repeats this against a running backend. Throughput for a single
+junction is roughly 60–80 events per second, because each junction's events are processed one
+at a time; separate junctions are processed in parallel.
+
+**Scope: single backend instance.** The executor is in-process. Running several backend
+replicas would need per-junction leadership, such as PostgreSQL advisory locks or partitioning
+junctions across instances. The database constraints would still prevent duplicates, but not
+interleaving.
+
+**Idempotency and ordering (ED-009, ED-010).**
+- A resent `event_id` returns the stored outcome with `duplicate: true`. A reused `event_id`
+  with a different payload returns 409 `EVENT_ID_CONFLICT`. Both still hold after a restart.
+- Sequence numbers are tracked per vehicle per junction. An event that isn't newer is
+  `IGNORED_STALE`.
+- A clearance that arrives before its arrival leaves a marker, so the late arrival is ignored
+  and the queue never shows a phantom vehicle.
 
 ## 2. Scheduling & State Machine
 
@@ -243,10 +288,25 @@ mode.
 
 ## 4. Assumptions / Questions / Requirement Issues
 
-Recorded in `docs/engineering-decisions.md`. Open questions for the assessors include: the meaning
-of "Bay Interlock" (interpreted as signal-phase interlocking), AGVs not appearing in the
-`vehicle_type` enum (strict four-type enum used), and the scope of `sequence_no` (per vehicle per
-junction).
+All assumptions are recorded in `docs/engineering-decisions.md`.
+
+**Open questions for the assessors:**
+- The meaning of "Bay Interlock": interpreted as signal-phase interlocking.
+- AGVs don't appear in the `vehicle_type` enum: a strict four-type enum is used, and `AGV` is
+  rejected with 400.
+- The scope of `sequence_no`: interpreted as per vehicle per junction.
+
+**Telemetry assumptions (ED-048 to ED-055):**
+- `junction_id` and `direction` are part of the telemetry payload.
+- Wait time is measured from the server's receive time. Device timestamps are stored for audit,
+  and rejected if more than 60 s in the future.
+- A clearance reporting a different direction or type than the vehicle's active visit still
+  clears it, and the mismatch is audited. Rejecting it would leave a phantom vehicle queued
+  forever.
+- An arrival on a different approach while the vehicle is still active is rejected with 409
+  `VEHICLE_STATE_CONFLICT`.
+- Telemetry doesn't yet change the signals. The scheduler (Phase 6) and emergency handling
+  (Phase 7) will act on these queues.
 
 ## 5. Implementation Status & Next Steps
 
@@ -261,7 +321,10 @@ junction).
 | Error envelope, request ids, structured logs, append-only audit log (database triggers) | Done |
 | Test-database guard; unit, integration and concurrency tests | Done |
 | Signal state machine and safety kernel (pure domain, unit + property tests, `npm run simulate`) | Done (not yet connected to the API or database; wired with the controller simulation) |
-| Telemetry, controller simulation, scheduling, emergency/manual, crash recovery | Not started |
+| Telemetry `POST /api/telemetry/events`: idempotent, out-of-order safe, derived queues in the snapshot | Done (signals not yet driven by queues) |
+| Per-junction serial executor, one transaction per event, real parallel-request tests, `npm run telemetry:burst` | Done |
+| Audit history `GET /api/junctions/:id/history`: filters, time range, keyset pagination | Done |
+| Controller simulation, scheduling, emergency/manual, crash recovery | Not started |
 | Operator console | Not started (initialization screen only) |
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

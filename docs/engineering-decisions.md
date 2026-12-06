@@ -468,3 +468,106 @@ necessary assumption.
   - green allowed while DEGRADED
   - a GREEN→ALL_RED edge added
   - the yellow-descent rule removed
+
+---
+
+## I. Phase 4 implementation decisions (concurrency, telemetry, audit history)
+
+### ED-048 Telemetry outcomes and HTTP responses
+- Every processed event returns **200** with `outcome`:
+  - `ARRIVAL_RECORDED`, `CLEARANCE_RECORDED`, `CLEARED_WITHOUT_ARRIVAL` (these change the queue)
+  - `ALREADY_ACTIVE`, `ALREADY_CLEARED`, `IGNORED_STALE` (these don't)
+- `VEHICLE_STATE_CONFLICT` is stored like any outcome, but always answered with **409**,
+  including when the event is replayed.
+- Validation failures (400) and unknown junctions (404) are not stored.
+- The response body is fully rebuilt from the stored row, so a replay is byte-identical apart
+  from `duplicate: true`. It deliberately doesn't include queue counts, which change over time;
+  clients read them from the snapshot.
+- **Requirements:** TEL-001, TEL-005, API-005.
+
+### ED-049 Payload hash for idempotency
+- SHA-256 over the fields in a fixed order, with the timestamp as epoch milliseconds. Key order
+  and equivalent ISO spellings (`Z`, `.000Z`, `+00:00`) therefore hash the same.
+- The request ID is not part of the payload.
+- Stored in `telemetry_events.payload_hash`, with a CHECK that it is 64 hex characters.
+- **Requirements:** TEL-006, TEL-010.
+
+### ED-050 Clearance with a different direction or type (refines ED-010)
+- The active visit is cleared anyway, keeping its original direction and type so it leaves the
+  queue it was counted in. The mismatch is recorded in the audit details.
+- Rejecting it would leave a phantom vehicle queued forever and distort scheduling.
+- An *arrival* that conflicts while the vehicle is active is still a 409 (ED-010).
+- `ALREADY_ACTIVE` and `ALREADY_CLEARED` advance the stored sequence number but keep the
+  original wait-time basis.
+- **Requirements:** TEL-012.
+
+### ED-051 One transaction per event inside the executor
+- The repository runs one interactive transaction per event:
+  1. read the junction mode;
+  2. check `event_id`;
+  3. load the vehicle;
+  4. apply the pure domain decision;
+  5. conditionally update or insert the vehicle;
+  6. insert the event;
+  7. insert the audit entry.
+- Isolation is READ COMMITTED. Serialization comes from the executor, backed by primary keys
+  and the conditional update `WHERE last_sequence_no = <value read>`.
+- A unique violation on `event_id` (a race across junctions) is resolved by reloading the
+  winner's row.
+- Transaction limits are `maxWait` 10 s and `timeout` 15 s. Prisma P2028 (transaction could not
+  start) maps to 503.
+- **Mutation check:** with the executor removed, two concurrency tests fail. With the executor
+  and the conditional update both removed, the same two fail. Both reverted.
+- **Requirements:** TEL-011, TEL-013, CON-001.
+
+### ED-052 In-process per-junction executor
+- A FIFO promise chain per junction. A failed task doesn't block the next. Idle lanes are
+  deleted. More than 1,000 queued tasks returns 503 `SERVICE_BUSY`.
+- One instance per process, created in the composition root. Every write path for a junction
+  must use it: telemetry now, controller feedback, timers and operator commands later.
+- Single backend instance only (ED-017). Multiple replicas would need per-junction leadership.
+- Measured for a single junction: roughly 60–80 events per second, serialized by design.
+- **Requirements:** CON-003, CON-004, CON-006, JUN-004.
+
+### ED-053 Telemetry identifiers and time
+- `event_id`: 1–128 characters; `vehicle_id`: 1–64 characters; both from `[A-Za-z0-9._:-]`.
+  Enforced by Zod and by database CHECKs.
+- `sequence_no`: an integer from 0 to 2^53−1, stored as BIGINT.
+- Wait time uses the server receive time, from an injected `Clock` port (`SystemClock` in
+  production). The device timestamp is stored for audit and rejected if more than 60 s in the
+  future (ED-011).
+- **Requirements:** TEL-003, TEL-005.
+
+### ED-054 Audit history API
+- `GET /api/junctions/:id/history`, newest first. Pagination is keyset-based: `cursor` is the
+  last returned audit ID, sent as a string because IDs are BIGINT.
+- `limit` is 1–200, default 50.
+- Filters: `event_type` (comma-separated, up to 20), `direction`, `mode`, `from` (inclusive),
+  `to` (exclusive).
+- Unknown or repeated query parameters return 400. An unknown junction returns 404.
+- Every processed telemetry event writes exactly one audit entry:
+  - `VEHICLE_ARRIVED`
+  - `VEHICLE_CLEARED`
+  - `VEHICLE_CLEARED_WITHOUT_ARRIVAL`
+  - `TELEMETRY_ALREADY_ACTIVE`
+  - `TELEMETRY_ALREADY_CLEARED`
+  - `TELEMETRY_IGNORED_STALE`
+  - `TELEMETRY_REJECTED_CONFLICT`
+
+  Each entry records actor `telemetry`, the direction, the junction mode, the request ID and the
+  reason details. Duplicates are not re-audited. (This refines planning decision 5 by auditing
+  every outcome, not only abnormal ones.)
+- **Requirements:** AUD-001, AUD-002, AUD-005, AUD-006.
+
+### ED-055 Schema additions (migration `20261206232614_telemetry`)
+- `telemetry_events`: `event_id` primary key; append-only via the generic
+  `reject_append_only_modification()` trigger function.
+- `vehicles`: primary key `(junction_id, vehicle_id)`, plus index
+  `(junction_id, status, direction, arrived_at)` for the queue aggregate.
+- CHECKs: ID formats, sequence range, hash format, and that an ACTIVE vehicle always has
+  `arrived_at`.
+- Identifier columns use `COLLATE "C"`.
+- Migration SQL was generated offline from the migrated test database; Prisma reports no drift.
+- The snapshot gains `queues` (count, emergency count and oldest arrival per direction), and the
+  list gains `queued_vehicles`. Both come from one `groupBy` query.
+- **Requirements:** TEL-006, TEL-008, REC-001.

@@ -6,8 +6,12 @@ import { errorHandler, notFoundHandler } from './api/middleware/error-handling.j
 import { REQUEST_ID_HEADER, requestLogging } from './api/middleware/request-logging.js';
 import { docsRouter } from './api/routes/docs.routes.js';
 import { healthRouter } from './api/routes/health.routes.js';
+import { historyRouter } from './api/routes/history.routes.js';
 import { junctionRouter, type JunctionUseCases } from './api/routes/junction.routes.js';
+import { telemetryRouter } from './api/routes/telemetry.routes.js';
 import type { ReadinessProbe } from './application/ports/readiness-probe.js';
+import type { GetJunctionHistory } from './application/use-cases/get-junction-history.js';
+import type { IngestTelemetryEvent } from './application/use-cases/ingest-telemetry-event.js';
 import { buildOpenApiDocument } from './documentation/openapi.js';
 import type { Logger } from './infrastructure/logging/logger.js';
 
@@ -16,6 +20,8 @@ export interface AppDependencies {
   readonly corsOrigins: readonly string[];
   readonly readinessProbes: readonly ReadinessProbe[];
   readonly junctions: JunctionUseCases;
+  readonly ingestTelemetry: IngestTelemetryEvent;
+  readonly junctionHistory: GetJunctionHistory;
 }
 
 /** JSON bodies are small intents and telemetry events; anything larger is rejected with 413. */
@@ -52,6 +58,8 @@ export function createApp(deps: AppDependencies): Express {
   app.use(docsRouter(buildOpenApiDocument()));
   app.use('/api', healthRouter(deps.readinessProbes));
   app.use('/api/junctions', junctionRouter(deps.junctions));
+  app.use('/api/junctions', historyRouter(deps.junctionHistory));
+  app.use('/api/telemetry', telemetryRouter(deps.ingestTelemetry));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

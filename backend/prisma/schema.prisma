@@ -75,10 +75,84 @@ model Junction {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  state     JunctionState?
-  auditLogs AuditLog[]
+  state           JunctionState?
+  auditLogs       AuditLog[]
+  telemetryEvents TelemetryEvent[]
+  vehicles        Vehicle[]
 
   @@map("junctions")
+}
+
+enum TelemetryEventType {
+  VEHICLE_ARRIVED
+  VEHICLE_CLEARED
+}
+
+/// Strict four-type enum (ED-008); AGV is rejected.
+enum VehicleType {
+  EMERGENCY
+  TRUCK
+  FORKLIFT
+  EMPLOYEE_VEHICLE
+}
+
+enum VehicleStatus {
+  ACTIVE
+  CLEARED
+}
+
+enum TelemetryOutcome {
+  ARRIVAL_RECORDED
+  CLEARANCE_RECORDED
+  CLEARED_WITHOUT_ARRIVAL
+  ALREADY_ACTIVE
+  ALREADY_CLEARED
+  IGNORED_STALE
+  VEHICLE_STATE_CONFLICT
+}
+
+/// Every accepted telemetry event, keyed by event_id for persistent idempotency (ED-009).
+/// Append-only: UPDATE, DELETE and TRUNCATE are rejected by triggers.
+model TelemetryEvent {
+  eventId         String             @id @map("event_id") @db.VarChar(128)
+  junctionId      String             @map("junction_id") @db.VarChar(32)
+  vehicleId       String             @map("vehicle_id") @db.VarChar(64)
+  eventType       TelemetryEventType @map("event_type")
+  vehicleType     VehicleType        @map("vehicle_type")
+  direction       Direction
+  sequenceNo      BigInt             @map("sequence_no")
+  deviceTimestamp DateTime           @map("device_timestamp") @db.Timestamptz(3)
+  receivedAt      DateTime           @map("received_at") @db.Timestamptz(3)
+  /// SHA-256 of the canonical payload: same id + same hash = duplicate, different hash = conflict.
+  payloadHash     String             @map("payload_hash") @db.Char(64)
+  outcome         TelemetryOutcome
+  outcomeDetails  Json               @default("{}") @map("outcome_details")
+
+  junction Junction @relation(fields: [junctionId], references: [id], onDelete: Restrict)
+
+  @@index([junctionId, vehicleId], map: "telemetry_events_junction_vehicle_idx")
+  @@index([junctionId, receivedAt], map: "telemetry_events_junction_received_idx")
+  @@map("telemetry_events")
+}
+
+/// Presence of one vehicle at one junction; queues are COUNT of ACTIVE rows (ED-011).
+model Vehicle {
+  junctionId     String        @map("junction_id") @db.VarChar(32)
+  vehicleId      String        @map("vehicle_id") @db.VarChar(64)
+  vehicleType    VehicleType   @map("vehicle_type")
+  direction      Direction
+  status         VehicleStatus
+  lastSequenceNo BigInt        @map("last_sequence_no")
+  arrivedAt      DateTime?     @map("arrived_at") @db.Timestamptz(3)
+  clearedAt      DateTime?     @map("cleared_at") @db.Timestamptz(3)
+  lastEventId    String        @map("last_event_id") @db.VarChar(128)
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  junction Junction @relation(fields: [junctionId], references: [id], onDelete: Restrict)
+
+  @@id([junctionId, vehicleId])
+  @@index([junctionId, status, direction, arrivedAt], map: "vehicles_queue_idx")
+  @@map("vehicles")
 }
 
 /// Current control state of one junction. Desired and actual are kept separate (SAF-005).

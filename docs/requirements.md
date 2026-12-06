@@ -39,19 +39,19 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Telemetry (TEL)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| TEL-001 | `POST /api/telemetry/events` | PDF | Route → IngestTelemetryEvent | I | 4 | NOT_STARTED |
-| TEL-002 | VEHICLE_ARRIVED / VEHICLE_CLEARED | PDF | Zod enum | U, I | 4 | NOT_STARTED |
-| TEL-003 | event_id, vehicle_id, vehicle_type, sequence_no, timestamp | PDF | Zod schema (ED-008) | I | 4 | NOT_STARTED |
-| TEL-004 | Priority EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE | PDF | Priority table | U | 4, 6 | NOT_STARTED |
-| TEL-005 | Reject malformed payloads | PDF | 400 VALIDATION_ERROR | I | 4 | NOT_STARTED |
-| TEL-006 | Persistent dedup by event_id | PDF, MI | ED-009 | I, R | 4 | NOT_STARTED |
-| TEL-007 | Out-of-order sequence_no handled safely | PDF | ED-010 | U, I | 4 | NOT_STARTED |
-| TEL-008 | Queues never below 0 | PDF | ED-011 | U, P, C | 4 | NOT_STARTED |
-| TEL-009 | junction_id + direction in payload | ASM | ED-008 | I | 4 | NOT_STARTED |
-| TEL-010 | Same event_id, different payload → conflict | MI | ED-009 | I | 4 | NOT_STARTED |
-| TEL-011 | Concurrent duplicates applied once | MI | Executor + unique constraint | C | 4 | NOT_STARTED |
-| TEL-012 | Duplicate arrival/clear, clear without arrival, direction change | MI | ED-010 | U, I | 4 | NOT_STARTED |
-| TEL-013 | Event + state + queue + audit committed atomically | MI | One transaction | I | 4 | NOT_STARTED |
+| TEL-001 | `POST /api/telemetry/events` | PDF | `telemetry.routes.ts` → IngestTelemetryEvent (executor + one transaction) | I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-002 | VEHICLE_ARRIVED / VEHICLE_CLEARED | PDF | Zod enum + domain rules (`vehicle-presence.ts`) | U, I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-003 | event_id, vehicle_id, vehicle_type, sequence_no, timestamp | PDF | `TelemetryEventRequestSchema` (ED-008, ED-053) | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-004 | Priority EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE | PDF | `priorityRank` / `compareVehiclePriority`; emergency counted separately in queues | U; I | 4, 6 | IN_PROGRESS — order and emergency count done; scheduling points Phase 6 |
+| TEL-005 | Reject malformed payloads | PDF | 400 VALIDATION_ERROR (incl. AGV, future timestamp > 60 s, unknown fields); nothing stored | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-006 | Persistent dedup by event_id | PDF, MI | `telemetry_events` PK + payload hash; replay of stored outcome (ED-009, ED-049) | U; I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-007 | Out-of-order sequence_no handled safely | PDF | Per (junction, vehicle) last sequence; IGNORED_STALE; tombstones (ED-010) | U; P: `tests/property/vehicle-presence.property.test.ts`; I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-008 | Queues never below 0 | PDF | COUNT of ACTIVE vehicles (ED-011) | P; C: `tests/concurrency/telemetry-ingestion.test.ts` (sampled during burst) | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-009 | junction_id + direction in payload | ASM | ED-008 | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-010 | Same event_id, different payload → conflict | MI | 409 EVENT_ID_CONFLICT (ED-009) | U; I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-011 | Concurrent duplicates applied once | MI | Executor + PK + race recovery in repository | C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-012 | Duplicate arrival/clear, clear without arrival, direction change | MI | ALREADY_ACTIVE / ALREADY_CLEARED / CLEARED_WITHOUT_ARRIVAL / 409 VEHICLE_STATE_CONFLICT; clearance mismatch accepted + audited (ED-010, ED-050) | U; I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| TEL-013 | Event + state + queue + audit committed atomically | MI | One interactive transaction per event (ED-051) | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 
 ## Scheduling (SCH)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -81,13 +81,13 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Concurrency (CON)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| CON-001 | Events ms apart never corrupt state | PDF | ED-017 | C | 4 | NOT_STARTED |
-| CON-002 | Strategy documented | PDF | README §1 | doc | 4 | NOT_STARTED |
-| CON-003 | Junctions process independently | MI | Executor keyed by junction | C | 4 | NOT_STARTED |
-| CON-004 | Telemetry, commands, acks, timers share protection | MI | JunctionExecutor.run() | C | 4–7 | NOT_STARTED |
+| CON-001 | Events ms apart never corrupt state | PDF | Executor + transaction + conditional update + derived queues (ED-017, ED-051) | C: `tests/concurrency/telemetry-ingestion.test.ts`; mutation check | 4 | AUTOMATED_TEST_VERIFIED — for telemetry; controller/timers Phase 5 |
+| CON-002 | Strategy documented | PDF | README §1 | doc | 4 | IMPLEMENTED |
+| CON-003 | Junctions process independently | MI | Executor keyed by junction | U: `tests/unit/infrastructure/junction-executor.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| CON-004 | Telemetry, commands, acks, timers share protection | MI | `JunctionExecutor.run()` (one instance per process) | C | 4–7 | IN_PROGRESS — telemetry uses it; acks/timers Phase 5, commands Phase 7 |
 | CON-005 | No lost commands between commit and dispatch | MI | Transactional outbox | I, R | 5 | NOT_STARTED |
-| CON-006 | Single-instance scope documented | MI | README §1 | doc | 4 | NOT_STARTED |
-| CON-007 | Real parallel HTTP tests | MI | Promise.all + Supertest | C | 4–9 | NOT_STARTED |
+| CON-006 | Single-instance scope documented | MI | README §1 (ED-052) | doc | 4 | IMPLEMENTED |
+| CON-007 | Real parallel HTTP tests | MI | Listening server + `fetch` + Promise.all | C: `tests/concurrency/telemetry-ingestion.test.ts`; `tests/concurrency/junction-creation.test.ts`; `npm run telemetry:burst` | 4–9 | IN_PROGRESS — telemetry and junction creation covered |
 
 ## Controller simulation (CTL)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -109,14 +109,14 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | JUN-001 | `POST /api/junctions` create/configure | PDF | ED-022, ED-031; CreateJunction use case; defaults + ranges; atomic junction + state + audit | U, I, C | 2 | AUTOMATED_TEST_VERIFIED |
 | JUN-002 | `GET /api/junctions`, `GET /api/junctions/:id` | MI | Summary list (byte-ordered ids) + snapshot read model (ED-033) | I | 2 | AUTOMATED_TEST_VERIFIED |
 | JUN-003 | Seed Junction A | MI | Idempotent `prisma/seed.ts` via CreateJunction; run by Compose `migrate` (ED-034) | I: `tests/integration/seed.test.ts`; D | 2 | AUTOMATED_TEST_VERIFIED |
-| JUN-004 | Per-junction isolation | PDF | Junction-keyed data, executor, timers | C | 4–8 | NOT_STARTED |
-| AUD-001 | `GET /api/junctions/:id/history` | PDF | Keyset pagination | I | 4 | NOT_STARTED |
-| AUD-002 | Filter by event type, direction, mode | PDF | Query params + indexes | I | 4, 8 | NOT_STARTED |
-| AUD-003 | Immutable audit log | PDF | ED-019: statement-level triggers reject UPDATE/DELETE/TRUNCATE; no modify API | I: `tests/integration/audit-immutability.test.ts` | 2 | AUTOMATED_TEST_VERIFIED — database-level protection; history API in Phase 4 |
+| JUN-004 | Per-junction isolation | PDF | Junction-keyed data and executor | C: `tests/concurrency/telemetry-ingestion.test.ts` | 4–8 | IN_PROGRESS — data and executor isolated; timers Phase 5 |
+| AUD-001 | `GET /api/junctions/:id/history` | PDF | Keyset pagination on audit id (ED-054) | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| AUD-002 | Filter by event type, direction, mode | PDF | Query params + indexes | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| AUD-003 | Immutable audit log | PDF | ED-019: statement-level triggers reject UPDATE/DELETE/TRUNCATE on `audit_logs` (and `telemetry_events`, ED-055); no modify API | I: `tests/integration/audit-immutability.test.ts`, `telemetry.test.ts` | 2, 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-004 | Audit survives restarts | PDF | PostgreSQL | R | 8 | NOT_STARTED |
-| AUD-005 | Time range + pagination | MI | from/to/limit/cursor | I | 8 | NOT_STARTED |
-| AUD-006 | Records explain why | MI | Domain `RECORD` effects with details (goal source, fault, unmet preconditions…) | U | 3–8 | IN_PROGRESS — records produced by the domain; persisted from Phase 5 |
-| REC-001 | Persist mode, queues, audit | PDF | Tables + columns | R | 2–8 | IN_PROGRESS — mode, desired/actual, audit persisted (Phase 2); queues Phase 4 |
+| AUD-005 | Time range + pagination | MI | from (inclusive) / to (exclusive) / limit / cursor | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
+| AUD-006 | Records explain why | MI | Telemetry audit details (outcome, sequence, waited_ms, mismatches); domain `RECORD` effects for signals | U; I | 3–8 | IN_PROGRESS — telemetry done; signal records persisted from Phase 5 |
+| REC-001 | Persist mode, queues, audit | PDF | Tables + columns; queues derived from persisted vehicle presence | R | 2–8 | IN_PROGRESS — mode, desired/actual, vehicle presence (queues), audit persisted; restart drill Phase 8 |
 | REC-002 | README: mid-transition crash design | PDF | README §3 | doc | 8 | NOT_STARTED |
 | REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states etc. | R | 3–8 | NOT_STARTED |
 | REC-004 | Startup recovery (conservative descent) | MI, ENG | ED-018 | U, R | 8 | NOT_STARTED |
@@ -129,10 +129,10 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | API-002 | `GET /api/junctions` | MI | `junction.routes.ts` | I | 2 | AUTOMATED_TEST_VERIFIED |
 | API-003 | `POST /api/junctions` | PDF | `junction.routes.ts`; 201 + Location; 400/409/413/415/503 | I, C | 2 | AUTOMATED_TEST_VERIFIED |
 | API-004 | `GET /api/junctions/:id` | MI | `junction.routes.ts`; 400 malformed id, 404 unknown | I | 2 | AUTOMATED_TEST_VERIFIED |
-| API-005 | `POST /api/telemetry/events` | PDF | – | I | 4 | NOT_STARTED |
+| API-005 | `POST /api/telemetry/events` | PDF | – | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | API-006 | `POST /api/junctions/:id/commands` | PDF | – | I | 7 | NOT_STARTED |
 | API-007 | `POST /api/controller/ack` | PDF | – | I | 5 | NOT_STARTED |
-| API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | NOT_STARTED |
+| API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | AUTOMATED_TEST_VERIFIED |
 | API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | `@asteasolutions/zod-to-openapi` (OpenAPI 3.1) from the validation schemas (ED-035) | I: `tests/integration/openapi.test.ts`; M | 2 | AUTOMATED_TEST_VERIFIED — Swagger UI "Try it out" also checked in a browser |
 | API-010 | Exported OpenAPI as API docs deliverable | PDF | `npm run openapi:export` → `docs/api/openapi.json`; drift test | I | 2, 14 | IN_PROGRESS — exported and kept in sync from Phase 2; final at submission |
 | API-011 | Consistent error envelope, no stack traces | MI | `{error:{code,message,details?,request_id}}`; 404/400/413/415/409/503/500 (ED-036) | U: `tests/unit/api/error-handling.test.ts`; I | 2 | AUTOMATED_TEST_VERIFIED |

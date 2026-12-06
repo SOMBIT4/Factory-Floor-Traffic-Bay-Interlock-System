@@ -1,16 +1,20 @@
 import { JunctionAlreadyExistsError } from '../../application/errors.js';
 import type {
   AuditEntry,
+  DirectionQueue,
   JunctionRecord,
   JunctionRepository,
   NewJunction,
 } from '../../application/ports/junction-repository.js';
+import { DIRECTIONS, type Direction } from '../../domain/junction/junction.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { isUniqueViolation, translateDatabaseError } from '../database/database-errors.js';
+import { toJsonObject } from '../database/json.js';
 import type { PrismaClient } from '../database/prisma-client.js';
 
 const withState = { state: true } as const;
 type JunctionRow = Prisma.JunctionGetPayload<{ include: typeof withState }>;
+type Queues = Record<Direction, DirectionQueue>;
 
 export class PrismaJunctionRepository implements JunctionRepository {
   constructor(private readonly prisma: PrismaClient) {}
@@ -40,7 +44,7 @@ export class PrismaJunctionRepository implements JunctionRepository {
         },
         include: withState,
       });
-      return toRecord(row);
+      return toRecord(row, emptyQueues());
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new JunctionAlreadyExistsError(junction.id);
@@ -52,7 +56,17 @@ export class PrismaJunctionRepository implements JunctionRepository {
   async findById(id: string): Promise<JunctionRecord | null> {
     try {
       const row = await this.prisma.junction.findUnique({ where: { id }, include: withState });
-      return row ? toRecord(row) : null;
+      if (!row) return null;
+      const queues = await this.queuesFor([id]);
+      return toRecord(row, queues.get(id) ?? emptyQueues());
+    } catch (error) {
+      throw translateDatabaseError(error);
+    }
+  }
+
+  async exists(id: string): Promise<boolean> {
+    try {
+      return (await this.prisma.junction.count({ where: { id } })) > 0;
     } catch (error) {
       throw translateDatabaseError(error);
     }
@@ -65,19 +79,50 @@ export class PrismaJunctionRepository implements JunctionRepository {
         include: withState,
         orderBy: { id: 'asc' },
       });
-      return rows.map(toRecord);
+      const queues = await this.queuesFor(rows.map((row) => row.id));
+      return rows.map((row) => toRecord(row, queues.get(row.id) ?? emptyQueues()));
     } catch (error) {
       throw translateDatabaseError(error);
     }
   }
+
+  /** Queues are derived: COUNT of ACTIVE vehicles per direction (ED-011); never below zero. */
+  private async queuesFor(junctionIds: string[]): Promise<Map<string, Queues>> {
+    const result = new Map<string, Queues>();
+    if (junctionIds.length === 0) return result;
+
+    const groups = await this.prisma.vehicle.groupBy({
+      by: ['junctionId', 'direction', 'vehicleType'],
+      where: { junctionId: { in: junctionIds }, status: 'ACTIVE' },
+      _count: { _all: true },
+      _min: { arrivedAt: true },
+    });
+
+    for (const group of groups) {
+      const queues = result.get(group.junctionId) ?? emptyQueues();
+      const queue = queues[group.direction];
+      const oldest = group._min.arrivedAt;
+      queues[group.direction] = {
+        count: queue.count + group._count._all,
+        emergencyCount:
+          queue.emergencyCount + (group.vehicleType === 'EMERGENCY' ? group._count._all : 0),
+        oldestArrivalAt:
+          oldest && (!queue.oldestArrivalAt || oldest < queue.oldestArrivalAt)
+            ? oldest
+            : queue.oldestArrivalAt,
+      };
+      result.set(group.junctionId, queues);
+    }
+    return result;
+  }
 }
 
-/** Audit details are plain data; a JSON round-trip guarantees no class instances or undefineds. */
-function toJsonObject(details: Readonly<Record<string, unknown>>): Prisma.InputJsonObject {
-  return JSON.parse(JSON.stringify(details)) as Prisma.InputJsonObject;
+function emptyQueues(): Queues {
+  const empty: DirectionQueue = { count: 0, emergencyCount: 0, oldestArrivalAt: null };
+  return Object.fromEntries(DIRECTIONS.map((direction) => [direction, empty])) as Queues;
 }
 
-function toRecord(row: JunctionRow): JunctionRecord {
+function toRecord(row: JunctionRow, queues: Queues): JunctionRecord {
   const { state } = row;
   if (!state) {
     // Junction and state are always inserted together; a missing row is data corruption.
@@ -94,6 +139,7 @@ function toRecord(row: JunctionRow): JunctionRecord {
     },
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    queues,
     state: {
       mode: state.mode,
       desiredAspect: state.desiredAspect,
