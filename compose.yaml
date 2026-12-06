@@ -32,6 +32,22 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  # One-shot job: applies pending migrations (`prisma migrate deploy`, never destructive) and
+  # runs the idempotent seed (creates JUNCTION_A only if missing), then exits.
+  # Built from the Dockerfile's build stage, which has the Prisma CLI; the runtime image does not.
+  migrate:
+    build:
+      context: ./backend
+      target: build
+    command: ['npm', 'run', 'db:deploy']
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: &database-url postgresql://${POSTGRES_USER:-factory}:${POSTGRES_PASSWORD:-factory_dev_only}@postgres:5432/${POSTGRES_DB:-factory_traffic}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
   backend:
     build:
       context: ./backend
@@ -39,12 +55,19 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 4000
+      DATABASE_URL: *database-url
+      DATABASE_POOL_MAX: 10
+      LOG_LEVEL: info
+      # The browser loads the console from this origin and calls the API cross-origin.
+      CORS_ORIGIN: http://localhost:${FRONTEND_HOST_PORT:-3000}
     ports:
       - '127.0.0.1:${BACKEND_HOST_PORT:-4000}:4000'
     depends_on:
-      # The persistence layer (next phase) needs the database; start order is fixed now.
       postgres:
         condition: service_healthy
+      # Never serve traffic against an unmigrated schema.
+      migrate:
+        condition: service_completed_successfully
     init: true
     stop_grace_period: 15s
     restart: unless-stopped

@@ -14,11 +14,11 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Architecture (ARC)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| ARC-001 | REST transport layer | PDF | `backend/src/api/` | I | 2 | NOT_STARTED |
-| ARC-002 | Framework-agnostic domain, testable without HTTP/browser | PDF | ESLint `no-restricted-imports` on `src/domain/**` (Phase 1); pure domain (Phase 3) | A: `tests/architecture/domain-boundaries.test.ts` | 1, 3 | IN_PROGRESS — boundary rule implemented and tested; no domain code yet |
-| ARC-003 | Junction state + audit persist across restarts | PDF | PostgreSQL 17 + Prisma | R | 2, 8 | NOT_STARTED |
+| ARC-001 | REST transport layer | PDF | `backend/src/api/` (routes, validators, serializers, middleware); no business logic | I | 2 | AUTOMATED_TEST_VERIFIED — junction + health routes (Phase 2); further routes per phase |
+| ARC-002 | Framework-agnostic domain, testable without HTTP/browser | PDF | ESLint `no-restricted-imports` on `src/domain/**`; first pure domain module `src/domain/junction/junction.ts` (Phase 2); state machine (Phase 3) | A: `tests/architecture/domain-boundaries.test.ts`; U: `tests/unit/domain/junction.test.ts` | 1–3 | IN_PROGRESS — rule enforced on real domain code; state machine pending |
+| ARC-003 | Junction state + audit persist across restarts | PDF | PostgreSQL 17 + Prisma 7 (`junctions`, `junction_states`, `audit_logs`) | D (container recreate); R (Phase 8) | 2, 8 | IN_PROGRESS — persistence implemented and survives container recreation (Phase 2); crash recovery Phase 8 |
 | ARC-004 | Controller adapter simulating PLCs | PDF | `infrastructure/controller-adapter/` | U, I | 5 | NOT_STARTED |
-| ARC-005 | No hardcoded Junction A | PDF | Junction ID always a parameter; A only in seed | I, review | all | NOT_STARTED |
+| ARC-005 | No hardcoded Junction A | PDF | Junction id always a parameter; `JUNCTION_A` named only in `prisma/seed.ts` | I, review | all | IN_PROGRESS — holds for Phase 2 code; re-checked every phase |
 | ARC-006 | Modular monolith, backend/ + frontend/ | MI | Monorepo skeleton | review | 1 | IMPLEMENTED |
 | ARC-007 | MQTT transport | OPT | Not planned (needs approval) | – | – | NOT_STARTED |
 
@@ -106,17 +106,17 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Junctions, audit, recovery (JUN / AUD / REC)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| JUN-001 | `POST /api/junctions` create/configure | PDF | ED-022 | I | 2 | NOT_STARTED |
-| JUN-002 | `GET /api/junctions`, `GET /api/junctions/:id` | MI | Snapshot read model | I | 2 | NOT_STARTED |
-| JUN-003 | Seed Junction A | MI | Idempotent seed | I | 2 | NOT_STARTED |
+| JUN-001 | `POST /api/junctions` create/configure | PDF | ED-022, ED-031; CreateJunction use case; defaults + ranges; atomic junction + state + audit | U, I, C | 2 | AUTOMATED_TEST_VERIFIED |
+| JUN-002 | `GET /api/junctions`, `GET /api/junctions/:id` | MI | Summary list (byte-ordered ids) + snapshot read model (ED-033) | I | 2 | AUTOMATED_TEST_VERIFIED |
+| JUN-003 | Seed Junction A | MI | Idempotent `prisma/seed.ts` via CreateJunction; run by Compose `migrate` (ED-034) | I: `tests/integration/seed.test.ts`; D | 2 | AUTOMATED_TEST_VERIFIED |
 | JUN-004 | Per-junction isolation | PDF | Junction-keyed data, executor, timers | C | 4–8 | NOT_STARTED |
 | AUD-001 | `GET /api/junctions/:id/history` | PDF | Keyset pagination | I | 4 | NOT_STARTED |
 | AUD-002 | Filter by event type, direction, mode | PDF | Query params + indexes | I | 4, 8 | NOT_STARTED |
-| AUD-003 | Immutable audit log | PDF | ED-019 | I | 4 | NOT_STARTED |
+| AUD-003 | Immutable audit log | PDF | ED-019: statement-level triggers reject UPDATE/DELETE/TRUNCATE; no modify API | I: `tests/integration/audit-immutability.test.ts` | 2 | AUTOMATED_TEST_VERIFIED — database-level protection; history API in Phase 4 |
 | AUD-004 | Audit survives restarts | PDF | PostgreSQL | R | 8 | NOT_STARTED |
 | AUD-005 | Time range + pagination | MI | from/to/limit/cursor | I | 8 | NOT_STARTED |
 | AUD-006 | Records explain why | MI | details JSONB | review | 4–8 | NOT_STARTED |
-| REC-001 | Persist mode, queues, audit | PDF | Tables + columns | R | 2–8 | NOT_STARTED |
+| REC-001 | Persist mode, queues, audit | PDF | Tables + columns | R | 2–8 | IN_PROGRESS — mode, desired/actual, audit persisted (Phase 2); queues Phase 4 |
 | REC-002 | README: mid-transition crash design | PDF | README §3 | doc | 8 | NOT_STARTED |
 | REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states etc. | R | 3–8 | NOT_STARTED |
 | REC-004 | Startup recovery (conservative descent) | MI, ENG | ED-018 | U, R | 8 | NOT_STARTED |
@@ -125,17 +125,17 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## API and documentation (API / DOC)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| API-001 | `GET /api/health` | MI | Phase 1: liveness `{status:"ok"}`; Phase 2: DB readiness | I: `tests/integration/health.test.ts`; D | 1, 2 | PARTIAL — liveness only |
-| API-002 | `GET /api/junctions` | MI | – | I | 2 | NOT_STARTED |
-| API-003 | `POST /api/junctions` | PDF | – | I | 2 | NOT_STARTED |
-| API-004 | `GET /api/junctions/:id` | MI | – | I | 2 | NOT_STARTED |
+| API-001 | `GET /api/health` | MI | 200 `{status:"ok",checks:{database:"up"}}`; 503 when the database is unreachable (2 s probe timeout); used by the Docker health check | I: `tests/integration/health.test.ts`; D | 1, 2 | AUTOMATED_TEST_VERIFIED |
+| API-002 | `GET /api/junctions` | MI | `junction.routes.ts` | I | 2 | AUTOMATED_TEST_VERIFIED |
+| API-003 | `POST /api/junctions` | PDF | `junction.routes.ts`; 201 + Location; 400/409/413/415/503 | I, C | 2 | AUTOMATED_TEST_VERIFIED |
+| API-004 | `GET /api/junctions/:id` | MI | `junction.routes.ts`; 400 malformed id, 404 unknown | I | 2 | AUTOMATED_TEST_VERIFIED |
 | API-005 | `POST /api/telemetry/events` | PDF | – | I | 4 | NOT_STARTED |
 | API-006 | `POST /api/junctions/:id/commands` | PDF | – | I | 7 | NOT_STARTED |
 | API-007 | `POST /api/controller/ack` | PDF | – | I | 5 | NOT_STARTED |
 | API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | NOT_STARTED |
-| API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | zod-to-openapi | I, M | 2 | NOT_STARTED |
-| API-010 | Exported OpenAPI as API docs deliverable | PDF | `docs/api/openapi.json` | review | 14 | NOT_STARTED |
-| API-011 | Consistent error envelope, no stack traces | MI | Error middleware | I | 2 | NOT_STARTED |
+| API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | `@asteasolutions/zod-to-openapi` (OpenAPI 3.1) from the validation schemas (ED-035) | I: `tests/integration/openapi.test.ts`; M | 2 | AUTOMATED_TEST_VERIFIED — Swagger UI "Try it out" also checked in a browser |
+| API-010 | Exported OpenAPI as API docs deliverable | PDF | `npm run openapi:export` → `docs/api/openapi.json`; drift test | I | 2, 14 | IN_PROGRESS — exported and kept in sync from Phase 2; final at submission |
+| API-011 | Consistent error envelope, no stack traces | MI | `{error:{code,message,details?,request_id}}`; 404/400/413/415/409/503/500 (ED-036) | U: `tests/unit/api/error-handling.test.ts`; I | 2 | AUTOMATED_TEST_VERIFIED |
 | DOC-001 | README: Architecture & Concurrency Strategy | PDF | README §1 | doc | 4+ | IN_PROGRESS — section present, planned design only |
 | DOC-002 | README: Scheduling & State Machine | PDF | README §2 | doc | 6+ | IN_PROGRESS — section present, planned design only |
 | DOC-003 | README: Crash Recovery Protocol | PDF | README §3 | doc | 8 | IN_PROGRESS — section present, planned design only |
@@ -143,19 +143,19 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | DOC-005 | README: Implementation Status & Next Steps | PDF | README §5 | doc | ongoing | IN_PROGRESS |
 | DOC-006 | README: AI / Tool Usage | PDF | README §6 | doc | ongoing | IN_PROGRESS |
 | DOC-007 | Remaining items documented (partial submission) | PDF | README §5 | doc | 14 | NOT_STARTED |
-| DOC-008 | requirements / progress / engineering-decisions docs + CLAUDE.md | MI | `docs/`, `CLAUDE.md` | review | 1+ | IN_PROGRESS — created in Phase 1, maintained every phase |
+| DOC-008 | Requirements, decisions and progress documentation | MI | `docs/requirements.md`, `docs/engineering-decisions.md` (tracked); progress log kept locally by the owner | review | 1+ | IN_PROGRESS — maintained every phase |
 
 ## Infrastructure (INF)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| INF-001 | Compose runs postgres, backend, frontend | MI | `compose.yaml` | D | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
-| INF-002 | Persistent PostgreSQL named volume | MI | `postgres-data` at `/var/lib/postgresql/data` | D (recreate + data survives) | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
-| INF-003 | Health checks + startup ordering | MI | pg_isready, Node fetch probes, `depends_on: service_healthy` | D | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
+| INF-001 | Compose runs postgres, backend, frontend | MI | `compose.yaml` (+ one-shot `migrate` service from Phase 2) | D | 1, 2 | IMPLEMENTED — Docker-verified in Phases 1 and 2 |
+| INF-002 | Persistent PostgreSQL named volume | MI | `postgres-data` at `/var/lib/postgresql/data` | D (recreate + data survives) | 1 | IMPLEMENTED — Docker-verified (Phases 1 and 2) |
+| INF-003 | Health checks + startup ordering | MI | pg_isready, Node fetch probes, `depends_on: service_healthy` / `service_completed_successfully` (migrate) | D | 1, 2 | IMPLEMENTED — Docker-verified |
 | INF-004 | Env templates; no secrets committed | MI | `.env.example` ×3, `.gitignore` | review | 1 | IMPLEMENTED |
-| INF-005 | Separate `factory_traffic_test` DB + destructive-op guard | MI | Init SQL (Phase 1); name guard in test harness (Phase 2) | D; I (Phase 2) | 1, 2 | PARTIAL — database created; guard pending Phase 2 |
-| INF-006 | Non-root containers, graceful shutdown | MI | `USER node`, SIGTERM handler, `init: true` | D | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
+| INF-005 | Separate `factory_traffic_test` DB + destructive-op guard | MI | Init SQL (Phase 1); `tests/support/test-database-guard.ts`: name must end in `_test`, differ from `DATABASE_URL`, and `current_database()` re-checked after connecting (ED-037) | U: `tests/unit/support/test-database-guard.test.ts`; I; manual run against dev URL aborted | 1, 2 | AUTOMATED_TEST_VERIFIED |
+| INF-006 | Non-root containers, graceful shutdown | MI | `USER node`, SIGTERM handler (HTTP close + database pool `$disconnect`), `init: true` | D | 1, 2 | IMPLEMENTED — Docker-verified (exit 0) |
 | INF-007 | Node 24 LTS consistent host/containers | MI | `.nvmrc`, `engines`, pinned image (ED-023) | review | 1 | IMPLEMENTED |
-| INF-008 | Exact pins + committed lockfiles, clean peers | MI | ED-025 | `npm ls` | 1 | IMPLEMENTED |
+| INF-008 | Exact pins + committed lockfiles, clean peers | MI | ED-025, ED-032 | `npm ls`, `npm audit` | 1, 2 | IMPLEMENTED — 0 audit findings (Phase 2) |
 
 ## Frontend (UI)
 | ID | Requirement | Src | Phase | Status |

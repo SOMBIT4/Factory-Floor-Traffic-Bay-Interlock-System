@@ -1,18 +1,60 @@
+import cors from 'cors';
 import express, { type Express } from 'express';
+import helmet from 'helmet';
 
-/**
- * Builds the HTTP application without binding a port, so tests can exercise it
- * in-process with Supertest and the server entry point owns the network lifecycle.
- */
-export function createApp(): Express {
+import { errorHandler, notFoundHandler } from './api/middleware/error-handling.js';
+import { REQUEST_ID_HEADER, requestLogging } from './api/middleware/request-logging.js';
+import { docsRouter } from './api/routes/docs.routes.js';
+import { healthRouter } from './api/routes/health.routes.js';
+import { junctionRouter, type JunctionUseCases } from './api/routes/junction.routes.js';
+import type { ReadinessProbe } from './application/ports/readiness-probe.js';
+import { buildOpenApiDocument } from './documentation/openapi.js';
+import type { Logger } from './infrastructure/logging/logger.js';
+
+export interface AppDependencies {
+  readonly logger: Logger;
+  readonly corsOrigins: readonly string[];
+  readonly readinessProbes: readonly ReadinessProbe[];
+  readonly junctions: JunctionUseCases;
+}
+
+/** JSON bodies are small intents and telemetry events; anything larger is rejected with 413. */
+export const JSON_BODY_LIMIT = '16kb';
+
+/** Builds the HTTP application. All collaborators are injected (see composition-root.ts). */
+export function createApp(deps: AppDependencies): Express {
   const app = express();
   app.disable('x-powered-by');
 
-  // Liveness only: reports that the process is up and serving HTTP.
-  // Database readiness is added together with the persistence layer.
-  app.get('/api/health', (_req, res) => {
-    res.status(200).json({ status: 'ok' });
-  });
+  app.use(requestLogging(deps.logger));
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          // The API is served over plain HTTP on localhost; do not force HTTPS for Swagger UI assets.
+          upgradeInsecureRequests: null,
+        },
+      },
+      // The operator console (another localhost port) is same-site.
+      crossOriginResourcePolicy: { policy: 'same-site' },
+    }),
+  );
+  app.use(
+    cors({
+      origin: [...deps.corsOrigins],
+      methods: ['GET', 'POST', 'PUT'],
+      allowedHeaders: ['Content-Type', REQUEST_ID_HEADER],
+      exposedHeaders: [REQUEST_ID_HEADER, 'Location'],
+    }),
+  );
+  app.use(express.json({ limit: JSON_BODY_LIMIT }));
+
+  app.use(docsRouter(buildOpenApiDocument()));
+  app.use('/api', healthRouter(deps.readinessProbes));
+  app.use('/api/junctions', junctionRouter(deps.junctions));
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
 
   return app;
 }
