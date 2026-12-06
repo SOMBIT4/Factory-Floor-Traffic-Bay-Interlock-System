@@ -31,11 +31,11 @@ export interface DomainRecord {
 export type ControlEffect =
   /** Send this command to the signal controller. */
   | { readonly type: 'ISSUE_COMMAND'; readonly command: PendingCommand }
-  /** Deliver a TICK no earlier than `at` (clearance end or acknowledgement deadline). */
+  /** Deliver a TICK no earlier than `at` (clearance end, acknowledgement deadline, scheduler re-check). */
   | {
       readonly type: 'SCHEDULE_WAKEUP';
       readonly at: Instant;
-      readonly reason: 'CLEARANCE' | 'ACK_DEADLINE';
+      readonly reason: 'CLEARANCE' | 'ACK_DEADLINE' | 'SCHEDULE';
     }
   /** Append to the audit log. */
   | { readonly type: 'RECORD'; readonly record: DomainRecord };

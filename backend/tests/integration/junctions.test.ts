@@ -8,7 +8,7 @@ import {
 } from '../../src/api/validators/junction.schemas.js';
 import { createTestApplication, uniqueJunctionId } from '../support/test-app.js';
 
-const { app, prisma } = createTestApplication();
+const { app, prisma, clock } = createTestApplication();
 
 afterAll(async () => {
   await prisma.$disconnect();
@@ -227,9 +227,8 @@ describe('GET /api/junctions/:junctionId (JUN-002, API-004)', () => {
     expect(response.status).toBe(200);
     const snapshot = JunctionSnapshotSchema.parse(response.body);
     expect(snapshot.junction_id).toBe(id);
-    expect(Date.parse(snapshot.server_time)).toBeGreaterThanOrEqual(
-      Date.parse(snapshot.created_at),
-    );
+    // server_time comes from the application clock (the one the scheduler uses), not the wall clock.
+    expect(snapshot.server_time).toBe(clock.now().toISOString());
   });
 
   it('returns 404 JUNCTION_NOT_FOUND for an unknown junction', async () => {

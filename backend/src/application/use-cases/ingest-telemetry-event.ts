@@ -10,6 +10,9 @@ export interface IngestTelemetryCommand extends HashableTelemetry {
   readonly requestId?: string | undefined;
 }
 
+/** Outcomes that add or remove an ACTIVE vehicle, i.e. change a queue. */
+const QUEUE_CHANGING = new Set(['ARRIVAL_RECORDED', 'CLEARANCE_RECORDED']);
+
 export interface IngestTelemetryResult {
   readonly event: StoredTelemetryEvent;
   /** True when this event_id was already processed; `event` is the stored original. */
@@ -29,6 +32,8 @@ export class IngestTelemetryEvent {
     private readonly telemetry: TelemetryRepository,
     private readonly executor: JunctionExecutor,
     private readonly clock: Clock,
+    /** Notified after commit when a queue changed, so the scheduler re-evaluates (ED-062). */
+    private readonly onQueueChanged: (junctionId: string, at: Date) => void = () => undefined,
   ) {}
 
   async execute(command: IngestTelemetryCommand): Promise<IngestTelemetryResult> {
@@ -69,6 +74,9 @@ export class IngestTelemetryEvent {
         }
         return { event: result.event, duplicate: true };
       case 'PROCESSED':
+        if (QUEUE_CHANGING.has(result.event.outcome)) {
+          this.onQueueChanged(command.junctionId, receivedAt);
+        }
         return { event: result.event, duplicate: false };
     }
   }

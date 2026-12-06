@@ -35,7 +35,9 @@ describe('seed (JUN-003)', () => {
       name: 'Junction A',
       yellowMs: 5000,
       allRedMs: 2000,
-      state: { mode: 'AUTOMATIC', desiredAspect: 'ALL_RED', actualAspect: 'UNKNOWN' },
+      // The actual signal state is not the seed's concern: any backend started against this
+      // database (startup TICK) legitimately commands and confirms ALL_RED for JUNCTION_A.
+      state: { desiredAspect: 'ALL_RED' },
     });
     expect(
       await prisma.auditLog.findMany({

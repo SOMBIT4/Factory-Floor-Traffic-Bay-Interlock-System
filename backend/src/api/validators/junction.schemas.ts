@@ -113,6 +113,28 @@ const DirectionQueueSchema = z
   })
   .meta({ id: 'DirectionQueue' });
 
+const AxisSchedulingSchema = z
+  .object({
+    count: z.number().int().min(0),
+    emergency_count: z.number().int().min(0),
+    score: z.number().int().min(0).meta({
+      description: 'Sum over waiting vehicles of 10 + priority + min(wait_s, 300)',
+    }),
+    oldest_wait_s: z.number().int().min(0).nullable(),
+    starved: z.boolean().meta({ description: 'Oldest vehicle has waited >= 45 s' }),
+  })
+  .meta({ id: 'AxisScheduling' });
+
+const SchedulingSchema = z
+  .object({
+    NS: AxisSchedulingSchema,
+    EW: AxisSchedulingSchema,
+    green_elapsed_ms: z.number().int().min(0).nullable().meta({
+      description: 'Time since the current green was confirmed (null when not green)',
+    }),
+  })
+  .meta({ id: 'Scheduling', description: 'Scheduler inputs at server_time (ED-012)' });
+
 const QueuesSchema = z
   .object({
     NORTH: DirectionQueueSchema,
@@ -178,6 +200,7 @@ export const JunctionSnapshotSchema = z
     controller_status: z.enum(CONTROLLER_STATUSES),
     sync_status: z.enum(SYNC_STATUSES),
     queues: QueuesSchema,
+    scheduling: SchedulingSchema,
     fault_reason: z.string().nullable(),
     revision: z.number().int().min(0),
     created_at: IsoTimestamp,

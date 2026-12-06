@@ -8,6 +8,7 @@ import type {
 } from '../../application/ports/junction-repository.js';
 import { GOAL_ASPECTS } from '../../domain/junction/aspects.js';
 import { DIRECTIONS, type Direction } from '../../domain/junction/junction.js';
+import type { WaitingVehicle } from '../../domain/scheduling/scheduler.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { isUniqueViolation, translateDatabaseError } from '../database/database-errors.js';
 import { toJsonObject } from '../database/json.js';
@@ -62,7 +63,25 @@ export class PrismaJunctionRepository implements JunctionRepository {
       const row = await this.prisma.junction.findUnique({ where: { id }, include: withState });
       if (!row) return null;
       const queues = await this.queuesFor([id]);
-      return toRecord(row, queues.get(id) ?? emptyQueues());
+      const waiting = await this.prisma.vehicle.findMany({
+        where: { junctionId: id, status: 'ACTIVE' },
+        select: { vehicleType: true, direction: true, arrivedAt: true },
+      });
+      return toRecord(
+        row,
+        queues.get(id) ?? emptyQueues(),
+        waiting.flatMap((v) =>
+          v.arrivedAt
+            ? [
+                {
+                  vehicleType: v.vehicleType,
+                  direction: v.direction,
+                  arrivedAt: v.arrivedAt.getTime(),
+                },
+              ]
+            : [],
+        ),
+      );
     } catch (error) {
       throw translateDatabaseError(error);
     }
@@ -126,7 +145,11 @@ function emptyQueues(): Queues {
   return Object.fromEntries(DIRECTIONS.map((direction) => [direction, empty])) as Queues;
 }
 
-function toRecord(row: JunctionRow, queues: Queues): JunctionRecord {
+function toRecord(
+  row: JunctionRow,
+  queues: Queues,
+  waitingVehicles: WaitingVehicle[] = [],
+): JunctionRecord {
   const { state } = row;
   const [pending] = row.commands;
   if (!state) {
@@ -145,6 +168,7 @@ function toRecord(row: JunctionRow, queues: Queues): JunctionRecord {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     queues,
+    waitingVehicles,
     state: {
       mode: state.mode,
       desiredAspect: state.desiredAspect,

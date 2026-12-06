@@ -1,5 +1,6 @@
 import type { JunctionRecord } from '../../application/ports/junction-repository.js';
 import { DIRECTIONS, signalsForAspect } from '../../domain/junction/junction.js';
+import { axisDemand, type AxisDemand } from '../../domain/scheduling/scheduler.js';
 import type { JunctionSnapshot, JunctionSummary } from '../validators/junction.schemas.js';
 
 export function toJunctionSnapshot(junction: JunctionRecord, serverTime: Date): JunctionSnapshot {
@@ -40,6 +41,7 @@ export function toJunctionSnapshot(junction: JunctionRecord, serverTime: Date): 
     controller_status: state.controllerStatus,
     sync_status: state.syncStatus,
     queues: toQueues(junction),
+    scheduling: toScheduling(junction, serverTime),
     fault_reason: state.faultReason,
     revision: state.revision,
     created_at: junction.createdAt.toISOString(),
@@ -76,6 +78,25 @@ function toQueues(junction: JunctionRecord): JunctionSnapshot['queues'] {
     };
   };
   return { NORTH: queue('NORTH'), SOUTH: queue('SOUTH'), EAST: queue('EAST'), WEST: queue('WEST') };
+}
+
+function toScheduling(junction: JunctionRecord, serverTime: Date): JunctionSnapshot['scheduling'] {
+  const demand = axisDemand(junction.waitingVehicles, serverTime.getTime());
+  const axis = (a: AxisDemand) => ({
+    count: a.count,
+    emergency_count: a.emergencyCount,
+    score: a.score,
+    oldest_wait_s: a.oldestWaitMs === null ? null : Math.floor(a.oldestWaitMs / 1000),
+    starved: a.starved,
+  });
+  const { actualAspect, actualSince } = junction.state;
+  const green = actualAspect === 'NS_GREEN' || actualAspect === 'EW_GREEN';
+  return {
+    NS: axis(demand.NS),
+    EW: axis(demand.EW),
+    green_elapsed_ms:
+      green && actualSince ? Math.max(0, serverTime.getTime() - actualSince.getTime()) : null,
+  };
 }
 
 function latest(a: Date, b: Date): Date {

@@ -55,7 +55,7 @@ export function isGreen(aspect: SignalAspect): boolean {
   return phaseOf(aspect) === 'GREEN';
 }
 
-export function greenFor(axis: Axis): SignalAspect {
+export function greenFor(axis: Axis): 'NS_GREEN' | 'EW_GREEN' {
   return axis === 'NS' ? 'NS_GREEN' : 'EW_GREEN';
 }
 

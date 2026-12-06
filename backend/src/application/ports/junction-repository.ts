@@ -9,6 +9,7 @@ import type {
   SyncStatus,
 } from '../../domain/junction/junction.js';
 import type { GoalAspect } from '../../domain/junction/aspects.js';
+import type { WaitingVehicle } from '../../domain/scheduling/scheduler.js';
 import type { GoalSource } from '../../domain/control/junction-control-state.js';
 
 /** Vehicles currently waiting on one approach (COUNT of ACTIVE presences, ED-011). */
@@ -27,6 +28,8 @@ export interface JunctionRecord {
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly queues: Readonly<Record<Direction, DirectionQueue>>;
+  /** ACTIVE vehicles (single-junction reads only; empty in lists). */
+  readonly waitingVehicles: readonly WaitingVehicle[];
   readonly state: {
     readonly mode: OperatingMode;
     readonly desiredAspect: SignalAspect;
