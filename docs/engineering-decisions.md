@@ -219,7 +219,7 @@ necessary assumption.
   From Phase 2 on, integration tests must verify the database name ends with `_test` before any
   migration, reset, truncation or cleanup, and fail immediately otherwise.
 
-### ED-030 Prisma 7 requirements for Phase 2 (recorded, not implemented)
+### ED-030 Prisma 7 requirements for Phase 2 (implemented in Phase 2, see ED-031 onwards)
 - Matching `prisma` CLI and `@prisma/client` (7.10.1); `@prisma/adapter-pg` + `pg` driver adapter;
   `prisma.config.ts` (schema path, migrations, seed command); explicit client generation (generated
   client output inside `src/`, excluded from lint/format); explicit pool sizing; `$disconnect()`
@@ -229,3 +229,121 @@ necessary assumption.
   Compose `migrate` service built from the Dockerfile's build stage (which has the Prisma CLI)
   runs `prisma migrate deploy` and exits; `backend` depends on it with
   `condition: service_completed_successfully`. The runtime image stays lean.
+
+---
+
+## G. Phase 2 implementation decisions
+
+### ED-031 Junction configuration API and storage
+- **Decision:** `POST /api/junctions` body `{junction_id, name, config?}` with
+  `config = {yellow_ms, all_red_ms, min_green_ms, max_green_ms}` in **milliseconds** (the domain's
+  unit). Defaults 5000 / 2000 / 10000 / 60000. Ranges: yellow 5000–30000, all-red 2000–30000,
+  min green 5000–120000, max green ≥ min green and ≤ 600000. Unknown keys are rejected.
+- Enforced three times: Zod (HTTP, field-level 400), `validateTiming` in the domain (every
+  caller, including the seed), and database CHECK constraints (any direct write).
+- `junction_id` is immutable; a duplicate returns 409 `JUNCTION_ALREADY_EXISTS`. There is no
+  update endpoint yet (not required by the assessment; would need its own audit and safety review).
+- Junction creation writes the junction, its initial state (ED-006) and a `JUNCTION_CREATED` audit
+  entry in one nested write (one transaction). No controller command is issued until Phase 5.
+- **Requirements:** JUN-001, API-003.
+
+### ED-032 Dependency changes in Phase 2
+- Added (exact pins): `@prisma/client` / `@prisma/adapter-pg` / `prisma` 7.10.1, `pg` 8.23.1,
+  `pino` 10.4.0, `pino-http` 11.0.0, `@asteasolutions/zod-to-openapi` 9.1.0,
+  `swagger-ui-express` 5.0.1, `helmet` 8.3.0, `cors` 2.8.6; dev: `@types/pg` 8.23.1,
+  `@types/cors` 2.8.19, `@types/swagger-ui-express` 4.1.8, `pino-pretty` 13.2.0.
+- **Security override:** `npm audit` reported 3 high findings: `effect@3.20.0` (ReDoS,
+  GHSA-7589-6fvf-x4pw), pinned exactly by `@prisma/config@7.10.1` (Prisma CLI config loader;
+  dev/migrate tooling only). `package.json` `overrides` scopes `effect` to **3.22.6** (patched, same
+  major) under `@prisma/config` only. Result: 0 vulnerabilities; `prisma validate`, `generate`,
+  `migrate diff`, `migrate deploy` and `db seed` all verified afterwards. Remove the override
+  when Prisma ships a patched `@prisma/config`.
+- npm 12 still blocks install scripts (ED-026): `prisma` preinstall, `@prisma/engines`
+  postinstall, `@scarf/scarf` (swagger-ui-dist analytics) and esbuild. None were approved; the
+  Prisma CLI downloads its schema engine on first use. Docker sets `SCARF_ANALYTICS=false` and
+  `CHECKPOINT_DISABLE=1`.
+
+### ED-033 Junction read models
+- **List** `GET /api/junctions` → `{junctions: JunctionSummary[]}` ordered by id.
+- **Snapshot** `GET /api/junctions/:id` → config, mode, `desired {aspect, signals, since}`,
+  `actual {aspect, signals, since}` (aspect `UNKNOWN` and signals `UNKNOWN` until a controller
+  confirmation), `controller_status`, `sync_status`, `fault_reason`, `revision`, timestamps and
+  `server_time`. Per-direction colours are derived from the aspect by the domain.
+- Fields owned by later phases (queues, pending command, active emergency, manual expiry) are
+  added in those phases rather than returned as empty placeholders.
+- Junction id columns use `COLLATE "C"`, so `ORDER BY id` is byte order: deterministic and
+  identical in every environment (`en_US` collation ignores `_` and gave a different order).
+- **Requirements:** JUN-002, API-002, API-004.
+
+### ED-034 Migrations, seed and Compose `migrate` service
+- Prisma 7 `prisma-client` generator (ESM, `.js` import extensions) writes to
+  `backend/src/generated/prisma` (gitignored, excluded from lint/format/Docker context), regenerated
+  by `pre*` npm scripts (`dev`, `build`, `typecheck`, `lint`, `test`). No `postinstall` hook,
+  because `npm ci --omit=dev` has no Prisma CLI.
+- Migration SQL is generated offline with `prisma migrate diff --from-empty --to-schema`
+  (no database touched), then hand-extended with CHECKs, collation and triggers. A
+  `migrate diff` against the migrated database reports **no drift**, so future generated
+  migrations will not undo the hand-written parts.
+- Compose `migrate` service (build-stage image, runs as `node`) executes
+  `npm run db:deploy` = `prisma migrate deploy && prisma db seed`; `backend` waits for
+  `service_completed_successfully`. `migrate deploy` never drops data.
+- The seed creates `JUNCTION_A` through the `CreateJunction` use case only if missing (idempotent;
+  no second audit entry). It is the only code that names Junction A (ARC-005).
+- Production image installs with `npm ci --omit=dev --omit=optional --ignore-scripts`: the Prisma
+  CLI is an *optional peer* of `@prisma/client` and would otherwise add ~340 MB (CLI, Studio,
+  PGlite, TypeScript). Backend image 802 MB → 474 MB. The build stage adds `openssl` (needed by
+  the Prisma schema engine on slim images).
+- **Requirements:** JUN-003, INF-001, INF-003.
+
+### ED-035 OpenAPI generated from the validation schemas
+- Zod 4 schemas (with `.meta()`) are the single source for request validation, response
+  contracts (integration tests parse responses with them) and the OpenAPI 3.1 document
+  (`OpenApiGeneratorV31`). Only implemented endpoints are registered.
+- Served at `/api-docs.json` and `/api-docs` (Swagger UI, online validator disabled).
+  `npm run openapi:export` writes `docs/api/openapi.json`; a test fails if it is stale.
+- Helmet's default CSP works with Swagger UI (external scripts only); `upgrade-insecure-requests`
+  is disabled because the stack runs on plain HTTP localhost. Verified in a browser
+  ("Try it out" returns 200, no CSP violations).
+- **Requirements:** API-009, API-010.
+
+### ED-036 HTTP infrastructure and error envelope
+- Error body `{error: {code, message, details?, request_id}}` for every error.
+  Codes: `VALIDATION_ERROR` 400 (with `details[{location, path, message}]`), `INVALID_JSON` 400,
+  `JUNCTION_NOT_FOUND` 404, `ROUTE_NOT_FOUND` 404 (also unsupported methods),
+  `JUNCTION_ALREADY_EXISTS` 409, `PAYLOAD_TOO_LARGE` 413 (JSON limit 16 KB),
+  `UNSUPPORTED_MEDIA_TYPE` 415 (non-JSON body), `SERVICE_UNAVAILABLE` 503 (database unreachable:
+  Prisma P1001/P1002/P1008/P1017/P2024, translated in the repository so the API layer never
+  imports Prisma), `INTERNAL_ERROR` 500 (generic message). Stack traces, SQL and driver messages
+  are logged, never returned.
+- Request id: a safe incoming `X-Request-Id` (`[A-Za-z0-9._:-]{1,128}`) is reused, otherwise a
+  UUID; echoed in the response header, error bodies, logs and the audit entry.
+- Pino JSON logs (pino-pretty in host development only), one line per request, no bodies,
+  sensitive headers redacted. Helmet security headers; CORS limited to `CORS_ORIGIN`
+  (default `http://localhost:3000`).
+- `GET /api/health` checks the database with a 2 s timeout → 200 or 503; the Docker health check
+  uses it.
+- **Requirements:** API-001, API-011.
+
+### ED-037 Test-database guard and test layout
+- Vitest projects: `unit` (no database) and `integration` (real PostgreSQL).
+- Before any integration test, global setup loads `backend/.env`, reads `TEST_DATABASE_URL`, and
+  **aborts the run** unless the database name ends in `_test` and differs from `DATABASE_URL`. It
+  then connects and requires `current_database()` to end in `_test` as well, and only then runs
+  `prisma migrate deploy` (non-destructive). Verified by pointing `TEST_DATABASE_URL` at
+  `factory_traffic`: the run aborted before connecting, and the dev database was untouched.
+- Tests never delete data (audit triggers forbid it): every test uses unique junction ids.
+- `npm run test:db:reset` is the only destructive command (DROP SCHEMA + migrate), and it passes
+  the same two guard checks. Used once in Phase 2 to rebuild the test database after the
+  unreleased init migration was edited (collation change).
+- **Requirements:** INF-005.
+
+### ED-038 First domain module in Phase 2
+- `src/domain/junction/junction.ts` holds the vocabulary (directions, modes, aspects, statuses),
+  timing limits/defaults/validation, the initial state and `signalsForAspect`. It is pure and
+  covered by the domain import rule. The Phase 3 state machine and safety kernel build on it.
+  (Small deviation from the Phase 2 plan, which listed no domain files: without it these rules
+  would have been duplicated in the API and application layers.)
+
+### ED-039 Logger location
+- The Pino logger lives in `src/infrastructure/logging/logger.ts` (the plan said `src/shared/`):
+  it is an infrastructure concern, and keeping it there lets the domain rule forbid `pino`.

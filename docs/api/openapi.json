@@ -1,0 +1,815 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Factory Floor Traffic & Bay Interlock System API",
+    "version": "0.2.0",
+    "description": "Event-driven signal control for internal factory junctions. Clients submit intents and telemetry only; the backend decides signal phases and enforces safety interlocks. Every error uses the ErrorResponse envelope."
+  },
+  "tags": [
+    {
+      "name": "System",
+      "description": "Operational endpoints"
+    },
+    {
+      "name": "Junctions",
+      "description": "Junction configuration and state"
+    }
+  ],
+  "components": {
+    "schemas": {
+      "HealthResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unavailable"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "up",
+                "down"
+              ]
+            },
+            "example": {
+              "database": "up"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "checks"
+        ]
+      },
+      "JunctionListResponse": {
+        "type": "object",
+        "properties": {
+          "junctions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JunctionSummary"
+            }
+          }
+        },
+        "required": [
+          "junctions"
+        ]
+      },
+      "JunctionSummary": {
+        "type": "object",
+        "properties": {
+          "junction_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_-]{2,32}$",
+            "description": "Readable, immutable junction code (ED-022)",
+            "example": "JUNCTION_B"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "AUTOMATIC",
+              "MANUAL",
+              "EMERGENCY",
+              "DEGRADED"
+            ]
+          },
+          "desired_aspect": {
+            "type": "string",
+            "enum": [
+              "ALL_RED",
+              "NS_GREEN",
+              "NS_YELLOW",
+              "EW_GREEN",
+              "EW_YELLOW"
+            ]
+          },
+          "actual_aspect": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "ALL_RED",
+              "NS_GREEN",
+              "NS_YELLOW",
+              "EW_GREEN",
+              "EW_YELLOW"
+            ]
+          },
+          "controller_status": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "ONLINE",
+              "OFFLINE"
+            ]
+          },
+          "sync_status": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "IN_SYNC",
+              "AWAITING_CONFIRMATION",
+              "DIVERGED"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T20:00:00.000Z"
+          }
+        },
+        "required": [
+          "junction_id",
+          "name",
+          "mode",
+          "desired_aspect",
+          "actual_aspect",
+          "controller_status",
+          "sync_status",
+          "updated_at"
+        ]
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Stable machine-readable error code",
+                "example": "VALIDATION_ERROR"
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable summary"
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "type": "string",
+                      "enum": [
+                        "body",
+                        "params",
+                        "query"
+                      ]
+                    },
+                    "path": {
+                      "type": "string",
+                      "example": "config.yellow_ms"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "location",
+                    "path",
+                    "message"
+                  ]
+                },
+                "description": "Field-level problems (validation errors only)"
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Correlates the response with server logs (also in the X-Request-Id header)",
+                "example": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "JunctionSnapshot": {
+        "type": "object",
+        "properties": {
+          "junction_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_-]{2,32}$",
+            "description": "Readable, immutable junction code (ED-022)",
+            "example": "JUNCTION_B"
+          },
+          "name": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/JunctionConfig"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "AUTOMATIC",
+              "MANUAL",
+              "EMERGENCY",
+              "DEGRADED"
+            ]
+          },
+          "desired": {
+            "type": "object",
+            "properties": {
+              "aspect": {
+                "type": "string",
+                "enum": [
+                  "ALL_RED",
+                  "NS_GREEN",
+                  "NS_YELLOW",
+                  "EW_GREEN",
+                  "EW_YELLOW"
+                ]
+              },
+              "signals": {
+                "$ref": "#/components/schemas/DirectionSignals"
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time",
+                "example": "2026-12-06T20:00:00.000Z"
+              }
+            },
+            "required": [
+              "aspect",
+              "signals",
+              "since"
+            ],
+            "description": "What the backend has decided the signals should show"
+          },
+          "actual": {
+            "type": "object",
+            "properties": {
+              "aspect": {
+                "type": "string",
+                "enum": [
+                  "UNKNOWN",
+                  "ALL_RED",
+                  "NS_GREEN",
+                  "NS_YELLOW",
+                  "EW_GREEN",
+                  "EW_YELLOW"
+                ]
+              },
+              "signals": {
+                "$ref": "#/components/schemas/DirectionSignals"
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "example": "2026-12-06T20:00:00.000Z"
+              }
+            },
+            "required": [
+              "aspect",
+              "signals",
+              "since"
+            ],
+            "description": "What the controller last confirmed. UNKNOWN until the first confirmation; never assumed."
+          },
+          "controller_status": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "ONLINE",
+              "OFFLINE"
+            ]
+          },
+          "sync_status": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "IN_SYNC",
+              "AWAITING_CONFIRMATION",
+              "DIVERGED"
+            ]
+          },
+          "fault_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T20:00:00.000Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T20:00:00.000Z"
+          },
+          "server_time": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T20:00:00.000Z"
+          }
+        },
+        "required": [
+          "junction_id",
+          "name",
+          "config",
+          "mode",
+          "desired",
+          "actual",
+          "controller_status",
+          "sync_status",
+          "fault_reason",
+          "revision",
+          "created_at",
+          "updated_at",
+          "server_time"
+        ]
+      },
+      "JunctionConfig": {
+        "type": "object",
+        "properties": {
+          "yellow_ms": {
+            "type": "integer"
+          },
+          "all_red_ms": {
+            "type": "integer"
+          },
+          "min_green_ms": {
+            "type": "integer"
+          },
+          "max_green_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "yellow_ms",
+          "all_red_ms",
+          "min_green_ms",
+          "max_green_ms"
+        ]
+      },
+      "DirectionSignals": {
+        "type": "object",
+        "properties": {
+          "NORTH": {
+            "type": "string",
+            "enum": [
+              "RED",
+              "YELLOW",
+              "GREEN",
+              "UNKNOWN"
+            ]
+          },
+          "SOUTH": {
+            "type": "string",
+            "enum": [
+              "RED",
+              "YELLOW",
+              "GREEN",
+              "UNKNOWN"
+            ]
+          },
+          "EAST": {
+            "type": "string",
+            "enum": [
+              "RED",
+              "YELLOW",
+              "GREEN",
+              "UNKNOWN"
+            ]
+          },
+          "WEST": {
+            "type": "string",
+            "enum": [
+              "RED",
+              "YELLOW",
+              "GREEN",
+              "UNKNOWN"
+            ]
+          }
+        },
+        "required": [
+          "NORTH",
+          "SOUTH",
+          "EAST",
+          "WEST"
+        ],
+        "description": "Per-direction colours derived from the aspect"
+      },
+      "CreateJunctionRequest": {
+        "type": "object",
+        "properties": {
+          "junction_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_-]{2,32}$",
+            "description": "Readable, immutable junction code (ED-022)",
+            "example": "JUNCTION_B"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Junction B - Loading Bay"
+          },
+          "config": {
+            "$ref": "#/components/schemas/JunctionConfigInput"
+          }
+        },
+        "required": [
+          "junction_id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "example": {
+          "junction_id": "JUNCTION_B",
+          "name": "Junction B - Loading Bay",
+          "config": {
+            "yellow_ms": 5000,
+            "all_red_ms": 2000,
+            "min_green_ms": 10000,
+            "max_green_ms": 60000
+          }
+        }
+      },
+      "JunctionConfigInput": {
+        "type": "object",
+        "properties": {
+          "yellow_ms": {
+            "type": "integer",
+            "minimum": 5000,
+            "maximum": 30000,
+            "default": 5000,
+            "description": "Yellow clearance in ms; never below the 5000 ms safety minimum",
+            "example": 5000
+          },
+          "all_red_ms": {
+            "type": "integer",
+            "minimum": 2000,
+            "maximum": 30000,
+            "default": 2000,
+            "description": "All-red clearance in ms; never below the 2000 ms safety minimum",
+            "example": 2000
+          },
+          "min_green_ms": {
+            "type": "integer",
+            "minimum": 5000,
+            "maximum": 120000,
+            "default": 10000,
+            "description": "Minimum green before the scheduler may switch axes, in ms",
+            "example": 10000
+          },
+          "max_green_ms": {
+            "type": "integer",
+            "minimum": 5000,
+            "maximum": 600000,
+            "default": 60000,
+            "description": "Maximum green while the other axis has demand, in ms; must be >= min_green_ms",
+            "example": 60000
+          }
+        },
+        "default": {},
+        "additionalProperties": false,
+        "description": "Omitted fields use the defaults shown"
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Service health including database readiness",
+        "responses": {
+          "200": {
+            "description": "Service and database are available",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A dependency (the database) is unavailable",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "example": {
+                  "status": "unavailable",
+                  "checks": {
+                    "database": "down"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/junctions": {
+      "get": {
+        "tags": [
+          "Junctions"
+        ],
+        "summary": "List all junctions (summary view, ordered by id)",
+        "responses": {
+          "200": {
+            "description": "All junctions",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JunctionListResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is temporarily unavailable; retry later",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "The database is temporarily unavailable; retry later",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Junctions"
+        ],
+        "summary": "Create and configure a junction",
+        "description": "Creates a junction in its fail-safe initial state: mode AUTOMATIC, desired ALL_RED, actual UNKNOWN until the controller confirms. Clearance times may only be raised above the safety minimums (yellow 5000 ms, all-red 2000 ms). The creation is audited.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateJunctionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Junction created",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "URL of the new junction",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JunctionSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Junction JUNCTION_B already exists",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "JUNCTION_ALREADY_EXISTS",
+                    "message": "Junction JUNCTION_B already exists",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the 16 KB limit",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "PAYLOAD_TOO_LARGE",
+                    "message": "Request body exceeds the 16 KB limit",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Content-Type must be application/json",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNSUPPORTED_MEDIA_TYPE",
+                    "message": "Content-Type must be application/json",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is temporarily unavailable; retry later",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "The database is temporarily unavailable; retry later",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/junctions/{junctionId}": {
+      "get": {
+        "tags": [
+          "Junctions"
+        ],
+        "summary": "Current state snapshot of one junction",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{2,32}$",
+              "description": "Readable, immutable junction code (ED-022)",
+              "example": "JUNCTION_B"
+            },
+            "required": true,
+            "description": "Readable, immutable junction code (ED-022)",
+            "name": "junctionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Junction snapshot",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JunctionSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Junction JUNCTION_Z was not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "JUNCTION_NOT_FOUND",
+                    "message": "Junction JUNCTION_Z was not found",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is temporarily unavailable; retry later",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "The database is temporarily unavailable; retry later",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

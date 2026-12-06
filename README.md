@@ -8,9 +8,10 @@ telemetry, accepts operator intents, schedules signal phases, and drives simulat
 controllers while enforcing hard safety invariants. An operator console visualises and exercises
 the system.
 
-> **Status:** project skeleton and development environment are in place. Business logic,
-> persistence and the operator console are being implemented in phases — see
-> [Implementation Status](#5-implementation-status--next-steps) and `docs/progress.md`.
+> **Status:** backend foundation in place: PostgreSQL persistence, migrations and seed, junction
+> API, Swagger/OpenAPI, structured logging and error handling. The signal state machine,
+> telemetry, controller simulation, scheduling and the operator console are being implemented in
+> phases; see [Implementation Status](#5-implementation-status--next-steps).
 
 ---
 
@@ -19,9 +20,9 @@ the system.
 | Area | Technology |
 |---|---|
 | Runtime | Node.js 24 LTS (24.20.0, pinned in `.nvmrc` and Docker images) |
-| Backend | Express 5, TypeScript 6 (strict), Zod 4, Vitest, Supertest |
-| Persistence (next phase) | PostgreSQL 17, Prisma 7 with the `pg` driver adapter |
-| API docs (next phase) | OpenAPI generated from Zod schemas, Swagger UI |
+| Backend | Express 5, TypeScript 6 (strict), Zod 4, Pino, Helmet, Vitest, Supertest |
+| Persistence | PostgreSQL 17, Prisma 7 with the `pg` driver adapter |
+| API docs | OpenAPI 3.1 generated from the Zod validation schemas, Swagger UI |
 | Frontend | Next.js 16 (App Router), React 19, Tailwind CSS 4 |
 | Tooling | ESLint, Prettier, Docker, Docker Compose, npm lockfiles |
 
@@ -29,14 +30,23 @@ the system.
 
 ```text
 factory-traffic-interlock/
-├── backend/            Express API + framework-agnostic domain engine
-│   ├── src/            app.ts, server.ts, config/
-│   └── tests/          unit/, integration/, architecture/
+├── backend/
+│   ├── src/
+│   │   ├── api/            routes, validators (Zod), serializers, middleware
+│   │   ├── application/    use cases, ports, application errors
+│   │   ├── domain/         pure TypeScript domain (no framework/database imports)
+│   │   ├── infrastructure/ Prisma client and repositories, logging
+│   │   ├── documentation/  OpenAPI document builder
+│   │   ├── config/         validated environment
+│   │   ├── composition-root.ts, app.ts, server.ts
+│   │   └── generated/      Prisma client (generated, not committed)
+│   ├── prisma/         schema, migrations, seed
+│   ├── scripts/        OpenAPI export, test-database reset
+│   └── tests/          unit/, integration/, concurrency/, architecture/
 ├── frontend/           Next.js operator console
 ├── docker/postgres/    database initialisation scripts
-├── docs/               requirements, decisions, progress
-├── compose.yaml
-└── CLAUDE.md           standing instructions for AI-assisted development
+├── docs/               requirements, engineering decisions, api/openapi.json
+└── compose.yaml
 ```
 
 ## Prerequisites
@@ -53,8 +63,24 @@ docker compose up --build
 | Service | URL |
 |---|---|
 | Operator console | http://localhost:3000 |
-| Backend health | http://localhost:4000/api/health |
+| API documentation (Swagger UI) | http://localhost:4000/api-docs |
+| OpenAPI document (JSON) | http://localhost:4000/api-docs.json |
+| Backend health (includes database) | http://localhost:4000/api/health |
 | PostgreSQL | `127.0.0.1:5432` (user `factory`, database `factory_traffic`) |
+
+Startup order: `postgres` (healthy) → `migrate` (one-shot: applies migrations and runs the seed,
+then exits 0) → `backend` (healthy) → `frontend`. The seed creates **Junction A** (`JUNCTION_A`)
+if it does not exist; running `docker compose up` again changes nothing.
+
+### Database migrations and seed
+
+- Migrations live in `backend/prisma/migrations/` and are applied with `prisma migrate deploy`,
+  which only applies pending migrations and never drops data. The `migrate` service does this on
+  every `docker compose up`.
+- `docker compose logs migrate` shows what was applied and whether the seed created anything.
+- On the host (database in Docker): `cd backend; npm run db:deploy` (migrate + seed).
+- The audit log is append-only: the database rejects `UPDATE`, `DELETE` and `TRUNCATE` on
+  `audit_logs`.
 
 No `.env` file is required: `compose.yaml` contains development-only defaults. To change ports
 or credentials, copy `.env.example` to `.env` and edit it. If a local PostgreSQL installation
@@ -74,9 +100,13 @@ intend to wipe the database.
 
 ```powershell
 docker compose up -d postgres
-cd backend;  npm ci; npm run dev     # http://localhost:4000
-cd frontend; npm ci; npm run dev     # http://localhost:3000
+cd backend;  copy .env.example .env; npm ci; npm run db:deploy; npm run dev   # http://localhost:4000
+cd frontend; npm ci; npm run dev                                              # http://localhost:3000
 ```
+
+`backend/.env` holds `DATABASE_URL` and `TEST_DATABASE_URL`. If you set `POSTGRES_HOST_PORT=5433`
+in the root `.env`, change both URLs to port 5433. The Prisma client is generated automatically
+before `dev`, `build`, `typecheck`, `lint` and `test` (`npm run prisma:generate`).
 
 ### Quality commands (run inside `backend/` or `frontend/`)
 
@@ -85,15 +115,18 @@ cd frontend; npm ci; npm run dev     # http://localhost:3000
 | `npm run typecheck` | ✓ | ✓ (runs `next typegen` first) |
 | `npm run lint` | ✓ | ✓ |
 | `npm run format:check` | ✓ | ✓ |
-| `npm test` | ✓ | – (later) |
+| `npm test` | ✓ all tests (needs the test database) | – (later) |
+| `npm run test:unit` | ✓ no database needed | – |
+| `npm run test:integration` | ✓ real PostgreSQL | – |
 | `npm run build` | ✓ | ✓ |
+| `npm run openapi:export` | ✓ writes `docs/api/openapi.json` | – |
 
 ### Environment variables
 
 | File | Purpose |
 |---|---|
 | `.env.example` (root) | Compose overrides: credentials, host ports, frontend API URL |
-| `backend/.env.example` | Backend on the host: `NODE_ENV`, `HOST`, `PORT`, `SHUTDOWN_TIMEOUT_MS` |
+| `backend/.env.example` | Backend on the host: `DATABASE_URL`, `TEST_DATABASE_URL`, `DATABASE_POOL_MAX`, `LOG_LEVEL`, `CORS_ORIGIN`, `PORT`, … |
 | `frontend/.env.example` | Frontend on the host: `NEXT_PUBLIC_API_BASE_URL` |
 
 `NEXT_PUBLIC_API_BASE_URL` is inlined into the browser bundle **at build time** and must be
@@ -110,14 +143,21 @@ added, create it manually (an "already exists" error is harmless):
 docker compose exec postgres psql -U factory -d postgres -c "CREATE DATABASE factory_traffic_test"
 ```
 
-Integration tests only ever target `factory_traffic_test` and will refuse to run against any
-database whose name does not end in `_test`.
+Integration tests only ever target the database in `TEST_DATABASE_URL`. Before anything else they
+check that its name ends in `_test` and differs from `DATABASE_URL`, then confirm
+`current_database()` on the live connection. If either check fails, the whole run aborts
+before any migration or test runs. Tests apply pending migrations (`migrate deploy`) and never
+delete data; each test uses unique junction ids.
+
+`npm run test:db:reset` (in `backend/`) empties and re-migrates the **test** database only, after
+the same checks. Normal test runs do not need it.
 
 ---
 
 ## 1. Architecture & Concurrency Strategy
 
-*Planned design (approved); implementation in progress.*
+*Layering and persistence implemented; concurrency strategy is the approved design, implemented
+from Phase 4.*
 
 Modular monolith with four layers. **Transport** (`api/`: routes, Zod validation, serialization,
 errors, Swagger) has no business logic. **Application** (`application/`: use cases, transactions,
@@ -161,13 +201,19 @@ junction).
 | Area | Status |
 |---|---|
 | Project skeleton, tooling, Docker Compose, PostgreSQL 17 | Done |
-| Backend liveness endpoint `GET /api/health` | Done (database readiness comes with persistence) |
 | Domain import boundary (ESLint rule + architecture test) | Done |
-| Persistence, Swagger/OpenAPI, junction API | Not started |
-| Domain engine, telemetry, controller, scheduling, emergency/manual, recovery | Not started |
+| Persistence: Prisma 7 schema, migrations (Compose `migrate` service), idempotent seed of Junction A | Done |
+| Junction API: `POST /api/junctions`, `GET /api/junctions`, `GET /api/junctions/:id` | Done |
+| `GET /api/health` with database readiness (503 when the database is down) | Done |
+| Swagger UI `/api-docs`, OpenAPI `/api-docs.json` (generated from the Zod schemas) | Done |
+| Error envelope, request ids, structured logs, append-only audit log (database triggers) | Done |
+| Test-database guard; unit, integration and concurrency tests | Done |
+| Signal state machine and safety kernel | Next |
+| Telemetry, controller simulation, scheduling, emergency/manual, crash recovery | Not started |
 | Operator console | Not started (initialization screen only) |
 
-Full traceability: `docs/requirements.md`. Current phase and test results: `docs/progress.md`.
+Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:
+`docs/engineering-decisions.md`.
 
 ## 6. AI / Tool Usage
 

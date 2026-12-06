@@ -1,0 +1,121 @@
+// Factory Floor Traffic & Bay Interlock System - persistence model.
+//
+// Tables are introduced in the phase that first uses them (see docs/engineering-decisions.md).
+// Constraints that Prisma cannot express (CHECKs, append-only triggers) live in the
+// hand-edited migration SQL next to the generated DDL.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+  runtime             = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Operating modes (ED-005). FAIL_SAFE is a posture inside DEGRADED, not a separate mode.
+enum OperatingMode {
+  AUTOMATIC
+  MANUAL
+  EMERGENCY
+  DEGRADED
+}
+
+/// Commanded aspect (ED-002). Conflicting greens are unrepresentable.
+enum SignalAspect {
+  ALL_RED
+  NS_GREEN
+  NS_YELLOW
+  EW_GREEN
+  EW_YELLOW
+}
+
+/// Aspect last confirmed by the controller; UNKNOWN until a confirmation arrives (ED-006).
+enum ObservedAspect {
+  UNKNOWN
+  ALL_RED
+  NS_GREEN
+  NS_YELLOW
+  EW_GREEN
+  EW_YELLOW
+}
+
+enum ControllerStatus {
+  UNKNOWN
+  ONLINE
+  OFFLINE
+}
+
+/// Desired vs actual synchronisation (ED-007).
+enum SyncStatus {
+  UNKNOWN
+  IN_SYNC
+  AWAITING_CONFIRMATION
+  DIVERGED
+}
+
+enum Direction {
+  NORTH
+  SOUTH
+  EAST
+  WEST
+}
+
+/// A signal-controlled junction and its timing configuration (milliseconds).
+model Junction {
+  id         String   @id @db.VarChar(32)
+  name       String   @db.VarChar(100)
+  yellowMs   Int      @map("yellow_ms")
+  allRedMs   Int      @map("all_red_ms")
+  minGreenMs Int      @map("min_green_ms")
+  maxGreenMs Int      @map("max_green_ms")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  state     JunctionState?
+  auditLogs AuditLog[]
+
+  @@map("junctions")
+}
+
+/// Current control state of one junction. Desired and actual are kept separate (SAF-005).
+model JunctionState {
+  junctionId       String           @id @map("junction_id") @db.VarChar(32)
+  mode             OperatingMode    @default(AUTOMATIC)
+  desiredAspect    SignalAspect     @default(ALL_RED) @map("desired_aspect")
+  desiredSince     DateTime         @default(now()) @map("desired_since") @db.Timestamptz(3)
+  actualAspect     ObservedAspect   @default(UNKNOWN) @map("actual_aspect")
+  actualSince      DateTime?        @map("actual_since") @db.Timestamptz(3)
+  controllerStatus ControllerStatus @default(UNKNOWN) @map("controller_status")
+  syncStatus       SyncStatus       @default(UNKNOWN) @map("sync_status")
+  faultReason      String?          @map("fault_reason") @db.VarChar(500)
+  revision         Int              @default(0)
+  updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  junction Junction @relation(fields: [junctionId], references: [id], onDelete: Restrict)
+
+  @@map("junction_states")
+}
+
+/// Append-only audit trail (ED-019). UPDATE, DELETE and TRUNCATE are rejected by triggers.
+model AuditLog {
+  id         BigInt         @id @default(autoincrement())
+  junctionId String?        @map("junction_id") @db.VarChar(32)
+  eventType  String         @map("event_type") @db.VarChar(64)
+  actor      String         @db.VarChar(128)
+  direction  Direction?
+  mode       OperatingMode?
+  details    Json           @default("{}")
+  requestId  String?        @map("request_id") @db.VarChar(128)
+  occurredAt DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  junction Junction? @relation(fields: [junctionId], references: [id], onDelete: Restrict)
+
+  @@index([junctionId, id(sort: Desc)], map: "audit_logs_junction_id_idx")
+  @@index([junctionId, eventType, id(sort: Desc)], map: "audit_logs_junction_event_type_idx")
+  @@index([junctionId, occurredAt], map: "audit_logs_junction_occurred_at_idx")
+  @@map("audit_logs")
+}

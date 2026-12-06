@@ -34,3 +34,5 @@ CLAUDE.md
 
 # Internal development tracking
 docs/progress.md
+# Generated Prisma client (rebuilt by `npm run prisma:generate` in backend/)
+backend/src/generated/
