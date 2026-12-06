@@ -1,0 +1,178 @@
+# Requirements Traceability
+
+Source tags: **PDF** = assessment document, **MI** = project owner's master instructions,
+**ASM** = necessary assumption, **ENG** = engineering decision, **OPT** = optional/bonus.
+
+Status values: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED`, `AUTOMATED_TEST_VERIFIED`,
+`MANUALLY_VERIFIED` (only after the project owner confirms), `PARTIAL`, `BLOCKED`.
+
+Test codes: U unit · P property · I integration · C concurrency · R restart/recovery ·
+E end-to-end · A architecture · D Docker verification · M manual.
+
+Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
+
+## Architecture (ARC)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| ARC-001 | REST transport layer | PDF | `backend/src/api/` | I | 2 | NOT_STARTED |
+| ARC-002 | Framework-agnostic domain, testable without HTTP/browser | PDF | ESLint `no-restricted-imports` on `src/domain/**` (Phase 1); pure domain (Phase 3) | A: `tests/architecture/domain-boundaries.test.ts` | 1, 3 | IN_PROGRESS — boundary rule implemented and tested; no domain code yet |
+| ARC-003 | Junction state + audit persist across restarts | PDF | PostgreSQL 17 + Prisma | R | 2, 8 | NOT_STARTED |
+| ARC-004 | Controller adapter simulating PLCs | PDF | `infrastructure/controller-adapter/` | U, I | 5 | NOT_STARTED |
+| ARC-005 | No hardcoded Junction A | PDF | Junction ID always a parameter; A only in seed | I, review | all | NOT_STARTED |
+| ARC-006 | Modular monolith, backend/ + frontend/ | MI | Monorepo skeleton | review | 1 | IMPLEMENTED |
+| ARC-007 | MQTT transport | OPT | Not planned (needs approval) | – | – | NOT_STARTED |
+
+## Safety invariants (SAF)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| SAF-001 | NS and EW never GREEN simultaneously | PDF | Aspect enum + safety kernel (ED-001/002/003) | U, P | 3 | NOT_STARTED |
+| SAF-002 | GREEN→YELLOW(≥5s)→ALL_RED(≥2s)→GREEN | PDF | Transition graph + minimum holds (ED-003/004) | U, P, E | 3, 5 | NOT_STARTED |
+| SAF-003 | No direct GREEN→GREEN | PDF | Edge absent from graph | U, P | 3 | NOT_STARTED |
+| SAF-004 | Clients submit intents only | PDF | No colour-write endpoint | I, review | 4–7 | NOT_STARTED |
+| SAF-005 | Separate desired_state and actual_state | PDF | Separate columns + sync_status (ED-007) | U, I | 3, 5 | NOT_STARTED |
+| SAF-006 | Divergence / timeout → DEGRADED / FAIL_SAFE | PDF | ED-005, ED-015 | U, I | 5 | NOT_STARTED |
+| SAF-007 | Clearance holds start at confirmed execution | MI | ED-004 | U, I | 5 | NOT_STARTED |
+| SAF-008 | Validate controller-reported states | MI | Reported-signal classifier | U, I | 5 | NOT_STARTED |
+| SAF-009 | No new GREEN while actual unknown / degraded | MI | Kernel precondition | U, P | 3, 5 | NOT_STARTED |
+| SAF-010 | Emergency/manual/retries/concurrency never bypass clearance | PDF, MI | Single kernel path | U, P, C | 3, 7 | NOT_STARTED |
+
+## Telemetry (TEL)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| TEL-001 | `POST /api/telemetry/events` | PDF | Route → IngestTelemetryEvent | I | 4 | NOT_STARTED |
+| TEL-002 | VEHICLE_ARRIVED / VEHICLE_CLEARED | PDF | Zod enum | U, I | 4 | NOT_STARTED |
+| TEL-003 | event_id, vehicle_id, vehicle_type, sequence_no, timestamp | PDF | Zod schema (ED-008) | I | 4 | NOT_STARTED |
+| TEL-004 | Priority EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE | PDF | Priority table | U | 4, 6 | NOT_STARTED |
+| TEL-005 | Reject malformed payloads | PDF | 400 VALIDATION_ERROR | I | 4 | NOT_STARTED |
+| TEL-006 | Persistent dedup by event_id | PDF, MI | ED-009 | I, R | 4 | NOT_STARTED |
+| TEL-007 | Out-of-order sequence_no handled safely | PDF | ED-010 | U, I | 4 | NOT_STARTED |
+| TEL-008 | Queues never below 0 | PDF | ED-011 | U, P, C | 4 | NOT_STARTED |
+| TEL-009 | junction_id + direction in payload | ASM | ED-008 | I | 4 | NOT_STARTED |
+| TEL-010 | Same event_id, different payload → conflict | MI | ED-009 | I | 4 | NOT_STARTED |
+| TEL-011 | Concurrent duplicates applied once | MI | Executor + unique constraint | C | 4 | NOT_STARTED |
+| TEL-012 | Duplicate arrival/clear, clear without arrival, direction change | MI | ED-010 | U, I | 4 | NOT_STARTED |
+| TEL-013 | Event + state + queue + audit committed atomically | MI | One transaction | I | 4 | NOT_STARTED |
+
+## Scheduling (SCH)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| SCH-001 | Score by queue, priority, wait, starvation | PDF | ED-012 | U | 6 | NOT_STARTED |
+| SCH-002 | Formula documented | PDF | README §2 | doc | 6 | NOT_STARTED |
+| SCH-003 | Deterministic decisions | PDF | Pure function + injected clock | U, P | 6 | NOT_STARTED |
+| SCH-004 | No blocking sleep; non-blocking timers | PDF | TimerService enqueues TICKs | U, review | 5–6 | NOT_STARTED |
+| SCH-005 | Min/max green + hysteresis | ENG | ED-012 | U | 6 | NOT_STARTED |
+| SCH-006 | Stale/duplicate timer callbacks harmless | MI | ED-017 | U, C | 5–6 | NOT_STARTED |
+
+## Emergency and manual (EMG / MAN)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| EMG-001 | Emergency triggers safe transition to its direction | PDF | ED-013 | U, I, E | 7 | NOT_STARTED |
+| EMG-002 | Policy: emergency during MANUAL | PDF | ED-013 | U, I | 7 | NOT_STARTED |
+| EMG-003 | Multiple / conflicting emergencies | MI, ENG | FIFO by oldest emergency | U | 7 | NOT_STARTED |
+| EMG-004 | Return to correct mode afterwards | ENG | ED-013 | U, I | 7 | NOT_STARTED |
+| EMG-005 | Emergency never overrides a fault | MI | ED-013 | U, I | 7 | NOT_STARTED |
+| MAN-001 | `POST /api/junctions/:id/commands` | PDF | Route → SubmitOperatorCommand | I | 7 | NOT_STARTED |
+| MAN-002 | MANUAL_GREEN_REQUEST | PDF | ED-014 | U, I | 7 | NOT_STARTED |
+| MAN-003 | RETURN_TO_AUTOMATIC | PDF | ED-014 | U, I | 7 | NOT_STARTED |
+| MAN-004 | Conflicting operator command policy | PDF | ED-014 | U, C | 7 | NOT_STARTED |
+| MAN-005 | Manual override expiration policy | PDF | Persisted expiry + tick | U, R | 7 | NOT_STARTED |
+| MAN-006 | Command idempotency by command_id | ENG | operator_commands table | I | 7 | NOT_STARTED |
+
+## Concurrency (CON)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| CON-001 | Events ms apart never corrupt state | PDF | ED-017 | C | 4 | NOT_STARTED |
+| CON-002 | Strategy documented | PDF | README §1 | doc | 4 | NOT_STARTED |
+| CON-003 | Junctions process independently | MI | Executor keyed by junction | C | 4 | NOT_STARTED |
+| CON-004 | Telemetry, commands, acks, timers share protection | MI | JunctionExecutor.run() | C | 4–7 | NOT_STARTED |
+| CON-005 | No lost commands between commit and dispatch | MI | Transactional outbox | I, R | 5 | NOT_STARTED |
+| CON-006 | Single-instance scope documented | MI | README §1 | doc | 4 | NOT_STARTED |
+| CON-007 | Real parallel HTTP tests | MI | Promise.all + Supertest | C | 4–9 | NOT_STARTED |
+
+## Controller simulation (CTL)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| CTL-001 | `POST /api/controller/ack` | PDF | Route → HandleControllerFeedback | I | 5 | NOT_STARTED |
+| CTL-002 | ACK (= executed) | PDF | ED-015 | U, I | 5 | NOT_STARTED |
+| CTL-003 | NACK | PDF | → DEGRADED | U, I | 5 | NOT_STARTED |
+| CTL-004 | OFFLINE | PDF | → DEGRADED, actual UNKNOWN | U, I | 5 | NOT_STARTED |
+| CTL-005 | Delayed ACK | PDF | `delay_ms` via timer | I | 5 | NOT_STARTED |
+| CTL-006 | Correlate by command_id + junction_id | MI | ED-015 | U, I | 5 | NOT_STARTED |
+| CTL-007 | Ack timeout → DEGRADED | PDF | Persisted deadline | U, I, R | 5 | NOT_STARTED |
+| CTL-008 | Duplicate/stale/late/unknown/wrong-junction acks | MI | ED-015 | U, I | 5 | NOT_STARTED |
+| CTL-009 | Reconnect and reconciliation | MI | ONLINE feedback + ED-016 | U, I | 5 | NOT_STARTED |
+| CTL-010 | Auto-ACK mode + failure controls | MI | Simulator endpoint | I, M | 5 | NOT_STARTED |
+
+## Junctions, audit, recovery (JUN / AUD / REC)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| JUN-001 | `POST /api/junctions` create/configure | PDF | ED-022 | I | 2 | NOT_STARTED |
+| JUN-002 | `GET /api/junctions`, `GET /api/junctions/:id` | MI | Snapshot read model | I | 2 | NOT_STARTED |
+| JUN-003 | Seed Junction A | MI | Idempotent seed | I | 2 | NOT_STARTED |
+| JUN-004 | Per-junction isolation | PDF | Junction-keyed data, executor, timers | C | 4–8 | NOT_STARTED |
+| AUD-001 | `GET /api/junctions/:id/history` | PDF | Keyset pagination | I | 4 | NOT_STARTED |
+| AUD-002 | Filter by event type, direction, mode | PDF | Query params + indexes | I | 4, 8 | NOT_STARTED |
+| AUD-003 | Immutable audit log | PDF | ED-019 | I | 4 | NOT_STARTED |
+| AUD-004 | Audit survives restarts | PDF | PostgreSQL | R | 8 | NOT_STARTED |
+| AUD-005 | Time range + pagination | MI | from/to/limit/cursor | I | 8 | NOT_STARTED |
+| AUD-006 | Records explain why | MI | details JSONB | review | 4–8 | NOT_STARTED |
+| REC-001 | Persist mode, queues, audit | PDF | Tables + columns | R | 2–8 | NOT_STARTED |
+| REC-002 | README: mid-transition crash design | PDF | README §3 | doc | 8 | NOT_STARTED |
+| REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states etc. | R | 3–8 | NOT_STARTED |
+| REC-004 | Startup recovery (conservative descent) | MI, ENG | ED-018 | U, R | 8 | NOT_STARTED |
+| REC-005 | Docker restart verified | MI | Restart drill | M, D | 8–9 | NOT_STARTED |
+
+## API and documentation (API / DOC)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| API-001 | `GET /api/health` | MI | Phase 1: liveness `{status:"ok"}`; Phase 2: DB readiness | I: `tests/integration/health.test.ts`; D | 1, 2 | PARTIAL — liveness only |
+| API-002 | `GET /api/junctions` | MI | – | I | 2 | NOT_STARTED |
+| API-003 | `POST /api/junctions` | PDF | – | I | 2 | NOT_STARTED |
+| API-004 | `GET /api/junctions/:id` | MI | – | I | 2 | NOT_STARTED |
+| API-005 | `POST /api/telemetry/events` | PDF | – | I | 4 | NOT_STARTED |
+| API-006 | `POST /api/junctions/:id/commands` | PDF | – | I | 7 | NOT_STARTED |
+| API-007 | `POST /api/controller/ack` | PDF | – | I | 5 | NOT_STARTED |
+| API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | NOT_STARTED |
+| API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | zod-to-openapi | I, M | 2 | NOT_STARTED |
+| API-010 | Exported OpenAPI as API docs deliverable | PDF | `docs/api/openapi.json` | review | 14 | NOT_STARTED |
+| API-011 | Consistent error envelope, no stack traces | MI | Error middleware | I | 2 | NOT_STARTED |
+| DOC-001 | README: Architecture & Concurrency Strategy | PDF | README §1 | doc | 4+ | IN_PROGRESS — section present, planned design only |
+| DOC-002 | README: Scheduling & State Machine | PDF | README §2 | doc | 6+ | IN_PROGRESS — section present, planned design only |
+| DOC-003 | README: Crash Recovery Protocol | PDF | README §3 | doc | 8 | IN_PROGRESS — section present, planned design only |
+| DOC-004 | README: Assumptions / Questions / Requirement Issues | PDF | README §4 | doc | ongoing | IN_PROGRESS |
+| DOC-005 | README: Implementation Status & Next Steps | PDF | README §5 | doc | ongoing | IN_PROGRESS |
+| DOC-006 | README: AI / Tool Usage | PDF | README §6 | doc | ongoing | IN_PROGRESS |
+| DOC-007 | Remaining items documented (partial submission) | PDF | README §5 | doc | 14 | NOT_STARTED |
+| DOC-008 | requirements / progress / engineering-decisions docs + CLAUDE.md | MI | `docs/`, `CLAUDE.md` | review | 1+ | IN_PROGRESS — created in Phase 1, maintained every phase |
+
+## Infrastructure (INF)
+| ID | Requirement | Src | Implementation | Tests | Phase | Status |
+|---|---|---|---|---|---|---|
+| INF-001 | Compose runs postgres, backend, frontend | MI | `compose.yaml` | D | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
+| INF-002 | Persistent PostgreSQL named volume | MI | `postgres-data` at `/var/lib/postgresql/data` | D (recreate + data survives) | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
+| INF-003 | Health checks + startup ordering | MI | pg_isready, Node fetch probes, `depends_on: service_healthy` | D | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
+| INF-004 | Env templates; no secrets committed | MI | `.env.example` ×3, `.gitignore` | review | 1 | IMPLEMENTED |
+| INF-005 | Separate `factory_traffic_test` DB + destructive-op guard | MI | Init SQL (Phase 1); name guard in test harness (Phase 2) | D; I (Phase 2) | 1, 2 | PARTIAL — database created; guard pending Phase 2 |
+| INF-006 | Non-root containers, graceful shutdown | MI | `USER node`, SIGTERM handler, `init: true` | D | 1 | IMPLEMENTED — verification results in `docs/progress.md` |
+| INF-007 | Node 24 LTS consistent host/containers | MI | `.nvmrc`, `engines`, pinned image (ED-023) | review | 1 | IMPLEMENTED |
+| INF-008 | Exact pins + committed lockfiles, clean peers | MI | ED-025 | `npm ls` | 1 | IMPLEMENTED |
+
+## Frontend (UI)
+| ID | Requirement | Src | Phase | Status |
+|---|---|---|---|---|
+| UI-001 | Operator console (Next.js) | PDF | 10 | NOT_STARTED — Phase 1 created only the initialization screen |
+| UI-002 | Intersection view: desired vs actual signals | PDF | 11 | NOT_STARTED |
+| UI-003 | Queue counts | PDF | 11 | NOT_STARTED |
+| UI-004 | Active mode (AUTOMATIC/MANUAL/EMERGENCY/DEGRADED) | PDF | 11 | NOT_STARTED |
+| UI-005 | Controller status | PDF | 11 | NOT_STARTED |
+| UI-006 | Live updates without reload (polling) | PDF | 11 | NOT_STARTED |
+| UI-007 | Trigger arrivals / clearances | PDF | 12 | NOT_STARTED |
+| UI-008 | Trigger emergency vehicles | PDF | 12 | NOT_STARTED |
+| UI-009 | Manual override controls | PDF | 12 | NOT_STARTED |
+| UI-010 | Controller ACK/NACK/OFFLINE controls | PDF | 12 | NOT_STARTED |
+| UI-011 | Concurrent Stress Test (4–5 real parallel requests) | PDF | 12 | NOT_STARTED |
+| UI-012 | Audit view filtered by type/direction/mode | PDF | 13 | NOT_STARTED |
+| UI-013 | Switch junctions | PDF | 11 | NOT_STARTED |
+| UI-014 | Create junction via form | PDF | 11 | NOT_STARTED |
+| UI-015 | Loading, disabled states, error banners | PDF | 11–13 | NOT_STARTED |
+| UI-016 | Clean, responsive | PDF | 11–13 | NOT_STARTED |

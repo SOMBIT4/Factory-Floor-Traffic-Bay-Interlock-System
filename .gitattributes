@@ -1,0 +1,9 @@
+# Normalise line endings to LF so shell, SQL and Docker files work inside Linux containers
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary

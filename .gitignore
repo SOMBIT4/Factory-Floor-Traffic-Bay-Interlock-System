@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build and test outputs
+dist/
+build/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Environment files (only the committed *.env.example templates are allowed)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Assessment material must never be committed
+*.pdf
+# Local Claude Code instructions
+CLAUDE.md
+
+# Internal development tracking
+docs/progress.md
