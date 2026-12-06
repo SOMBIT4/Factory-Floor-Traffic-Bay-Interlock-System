@@ -1,6 +1,7 @@
 import type { DomainRecord } from '../../domain/control/control-effects.js';
 import type { JunctionControlState } from '../../domain/control/junction-control-state.js';
 import type { TransitionResult } from '../../domain/control/junction-state-machine.js';
+import type { WaitingVehicle } from '../../domain/scheduling/scheduler.js';
 import type {
   ObservedAspect,
   OperatingMode,
@@ -51,6 +52,8 @@ export interface ControlTransaction {
     at: Date,
   ): Promise<void>;
   findCommand(commandId: string): Promise<CommandRecord | null>;
+  /** ACTIVE vehicles of the junction (scheduler input, ED-011/ED-012). */
+  loadWaitingVehicles(junctionId: string): Promise<WaitingVehicle[]>;
   /** Audit-only record (e.g. ignored late feedback); no state change. */
   appendAudit(
     junctionId: string,

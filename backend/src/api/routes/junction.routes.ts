@@ -1,5 +1,6 @@
 import { Router } from 'express';
 
+import type { Clock } from '../../application/ports/clock.js';
 import type { CreateJunction } from '../../application/use-cases/create-junction.js';
 import type { GetJunction } from '../../application/use-cases/get-junction.js';
 import type { ListJunctions } from '../../application/use-cases/list-junctions.js';
@@ -19,6 +20,8 @@ export interface JunctionUseCases {
   readonly listJunctions: ListJunctions;
   /** Starts signal control for a newly created junction (issues its first ALL_RED command). */
   readonly startJunction: (junctionId: string) => Promise<void>;
+  /** Server time for snapshots: the same clock the scheduler and state machine use. */
+  readonly clock: Clock;
 }
 
 /** Audit actor for API calls. There is no authentication in this assessment (ED-021). */
@@ -53,13 +56,13 @@ export function junctionRouter(useCases: JunctionUseCases): Router {
     res
       .status(201)
       .location(`/api/junctions/${encodeURIComponent(junction.id)}`)
-      .json(toJunctionSnapshot(junction, new Date()));
+      .json(toJunctionSnapshot(junction, useCases.clock.now()));
   });
 
   router.get('/:junctionId', async (req, res) => {
     const { junctionId } = parseRequest(JunctionIdParamsSchema, req.params, 'params');
     const junction = await useCases.getJunction.execute(junctionId);
-    res.json(toJunctionSnapshot(junction, new Date()));
+    res.json(toJunctionSnapshot(junction, useCases.clock.now()));
   });
 
   return router;

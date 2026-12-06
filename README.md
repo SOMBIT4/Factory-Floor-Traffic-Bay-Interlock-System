@@ -239,8 +239,9 @@ interleaving.
 
 *State machine and safety kernel implemented (pure domain, `backend/src/domain/`) and wired to
 the database, timers and the simulated controller (`POST /api/controller/ack`,
-`/api/controller/simulator/:id`). Scheduling is the approved design, implemented in a later
-phase.* Details: `docs/engineering-decisions.md`
+`/api/controller/simulator/:id`). The deterministic scheduler is implemented and drives the
+signals from telemetry queues. Emergency preemption and manual override come next.* Details:
+`docs/engineering-decisions.md`
 ED-001 to ED-014 and ED-040 to ED-046.
 
 **Signal model.** NORTH+SOUTH form the NS axis and EAST+WEST the EW axis. The junction shows one
@@ -290,9 +291,52 @@ invariant after every event. A mutation check confirmed the tests fail when a ho
 shortened, a forbidden edge is added or the fail-safe rule is removed. `npm run simulate`
 prints timed traces of normal operation and fault handling.
 
-**Scheduling (planned).** Score per waiting vehicle is `10 + priority(type) + min(wait_s, 300)`,
-with starvation protection after 45 s, min/max green and hysteresis. The scheduler will only set
-goals; the state machine and kernel above decide when the signals actually change.
+**Scheduling (implemented, `backend/src/domain/scheduling/scheduler.ts`).** The scheduler is a
+pure function of the junction state, the waiting vehicles and the time. It only chooses the
+**goal** (ALL_RED, NS_GREEN or EW_GREEN). The state machine and kernel above decide when and
+how the signals actually change, so scheduling can never shorten a clearance.
+
+*Scoring formula:*
+
+```text
+points(vehicle) = 10 + priority(type) + min(wait_s, 300)
+priority:  TRUCK 30 · FORKLIFT 20 · EMPLOYEE_VEHICLE 10 · EMERGENCY 30 (until preemption)
+wait_s:    whole seconds since the server received the arrival
+score(axis) = Σ points over waiting vehicles on that axis (NS = NORTH+SOUTH, EW = EAST+WEST)
+starved(axis) = its oldest vehicle has waited ≥ 45 s
+```
+
+*Decision rules.* The scheduler acts only in AUTOMATIC mode and when the junction is settled:
+no pending command, and the confirmed state equals the goal.
+
+| Situation | Decision |
+|---|---|
+| ALL_RED, no demand | Rest in ALL_RED |
+| ALL_RED, demand | Green for the best axis: starved first, then higher score, then longer-waiting oldest vehicle, then NS |
+| Green, other axis empty | Hold (rest in the current green) |
+| Green for less than MIN_GREEN (10 s) | Hold; re-check at 10 s |
+| Other axis starved · green ≥ MAX_GREEN (60 s) · current axis empty · score(other) ≥ score(current) + 20 | Switch: yellow ≥ 5 s → all-red ≥ 2 s → other green |
+| Otherwise | Hold; re-check every 1 s (scores grow with waiting time) |
+
+Re-evaluation is event-driven: after every input (telemetry that changes a queue, controller
+feedback, timer tick), in the same transaction. A timer wakes the junction only for the next
+re-check, so nothing ever polls or sleeps.
+
+*Worked example.* EW is green with one forklift (30 points). Three trucks arrive on NS (3 × 40 =
+120). The 20-point margin is met, but EW has been green for only 6 s, so it holds. At 10 s the
+rule fires: `SCORE_ADVANTAGE`. The audit `GOAL_CHANGED` entry records both scores and the
+elapsed green. The kernel then runs EW_YELLOW (5 s) → ALL_RED (2 s) → NS_GREEN. This was
+reproduced live in real time.
+
+*Guarantees, checked by property tests over the real state machine and scheduler with random
+and rush-hour traffic:*
+- No vehicle waits longer than about 54.6 s (starvation 45 s + 1 s re-check + 7 s clearance +
+  confirmations).
+- The junction never switches away from a green before MIN_GREEN.
+- Decisions are deterministic.
+
+Every decision is audited with its reason: `INITIAL_DEMAND`, `SCORE_ADVANTAGE`, `STARVATION`,
+`MAX_GREEN` or `CURRENT_AXIS_EMPTY`. The snapshot's `scheduling` block shows the live inputs.
 
 ## 3. Crash Recovery Protocol
 
@@ -320,8 +364,8 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
   forever.
 - An arrival on a different approach while the vehicle is still active is rejected with 409
   `VEHICLE_STATE_CONFLICT`.
-- Telemetry doesn't yet change the signals. The scheduler (Phase 6) and emergency handling
-  (Phase 7) will act on these queues.
+- A queue change triggers a scheduler re-evaluation after commit. EMERGENCY vehicles are scored
+  as ordinary top-priority demand until emergency preemption (ED-013) is implemented.
 
 ## 5. Implementation Status & Next Steps
 
@@ -340,7 +384,8 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Telemetry `POST /api/telemetry/events`: idempotent, out-of-order safe, derived queues in the snapshot | Done (signals not yet driven by queues) |
 | Per-junction serial executor, one transaction per event, real parallel-request tests, `npm run telemetry:burst` | Done |
 | Audit history `GET /api/junctions/:id/history`: filters, time range, keyset pagination | Done |
-| Scheduling, emergency/manual operator commands, crash recovery | Not started |
+| Deterministic scheduling: scoring, starvation protection, min/max green, hysteresis; telemetry drives real signal changes | Done |
+| Emergency preemption, manual override / operator commands, crash recovery | Not started |
 | Operator console | Not started (initialization screen only) |
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

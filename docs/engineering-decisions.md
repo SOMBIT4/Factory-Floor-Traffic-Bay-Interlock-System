@@ -648,3 +648,76 @@ necessary assumption.
 - **Mutation check:** bypassing the executor in the control service makes both feedback
   concurrency tests fail. Reverted.
 - **Requirements:** JUN-001, ED-006.
+
+---
+
+## K. Phase 6 implementation decisions (deterministic scheduling)
+
+### ED-061 Scheduler implementation of ED-012
+- `src/domain/scheduling/scheduler.ts` is pure: `decideGoal(state, waitingVehicles, now)`
+  returns `IDLE`, `HOLD` (with an optional re-check time) or `SWITCH` (goal, reason, details).
+- Points: `10 + priority + min(wait_s, 300)`, where `wait_s` is the whole seconds (floored)
+  since server receipt. Starvation: oldest wait ≥ 45 s. MIN_GREEN, MAX_GREEN and the +20 margin
+  apply exactly as approved; boundary cases are unit tested.
+- **EMERGENCY (interim):** scored with priority 30, the highest defined value, until emergency
+  preemption (ED-013) lands in Phase 7. It is never ignored.
+- **"Longest red" tie-break:** for the ALL_RED choice, a tie after starvation and score goes to
+  the axis whose oldest vehicle has waited longest, then NS. This stands in for "red the
+  longest" without extra columns; ties only arise at start-up or after a reset.
+- The scheduler acts only in AUTOMATIC mode, and only when settled: no pending command and
+  actual = goal. It never changes a goal mid-transition, so a decided switch always completes
+  its yellow and all-red.
+- **Requirements:** SCH-001, SCH-003, SCH-005, TEL-004.
+
+### ED-062 Where scheduling runs
+- After every control event, inside the same executor task and transaction, the control
+  service loads the ACTIVE vehicles, calls `decideGoal`, and on `SWITCH` applies
+  `GOAL_REQUESTED` (source SCHEDULER) to the new state. That step is saved as a second step of
+  the same transaction, with audit actor `scheduler` and the reason and scores in the
+  `GOAL_CHANGED` details.
+- `HOLD` with a re-check time becomes a `SCHEDULE_WAKEUP` effect, which arms a timer that only
+  enqueues a TICK.
+- Telemetry that changes a queue (`ARRIVAL_RECORDED`, `CLEARANCE_RECORDED`) schedules an
+  immediate wake-up after commit. Telemetry responses never wait for the scheduler.
+- The snapshot adds a `scheduling` block (per-axis count, emergency count, score, oldest wait,
+  starved, plus `green_elapsed_ms`), computed by the same domain function.
+- **Requirements:** SCH-001, SCH-006, CON-004, AUD-006.
+
+### ED-063 Snapshot time from the application clock
+- `server_time` and every derived wait in the snapshot use the injected `Clock`, not
+  `new Date()`. A scheduling integration test caught the discrepancy: wait times computed
+  against a different clock than the scheduler's. One existing test was updated to assert
+  `server_time` equals the application clock.
+
+### ED-064 Bounded background concurrency (bug found by live testing)
+- Startup `tickAll()` and the maintenance sweep previously started one transaction per junction
+  **all at once**. Against the test database (852 junctions, 752 never-acknowledged commands)
+  this exhausted the 10-connection pool: health returned 503, and a live junction's ACK
+  transaction timed out, forcing `ACK_TIMEOUT`. The bug had been latent since Phase 5, because
+  the dev database has only 3 junctions.
+- **Fix:** `forEachWithConcurrency(items, 3, task)`. Background work uses at most 3 connections,
+  leaving the rest for live requests and ACKs.
+- **Verified live:** with real timers on the same 852-junction database, health stayed 200
+  during startup, and an EAST forklift got `EW_GREEN` within 3 s. Three NS trucks then waited
+  out MIN_GREEN and took the green via `SCORE_ADVANTAGE` after the full 5 s yellow and 2 s
+  all-red, with zero error logs.
+- **Requirements:** CON-001, INF-003.
+
+### ED-065 Phase 6 verification notes
+- Property tests run the real state machine and scheduler in a discrete-event simulation with a
+  responsive fake controller. Traffic is random, plus a "rush hour" pattern (continuous trucks
+  on one axis, a lone low-priority vehicle on the other) so that the starvation rule is
+  actually exercised. Checked:
+  - wait bound ≤ 54.6 s (45 s starvation + 1 s re-check + 5 s yellow + 2 s all-red +
+    confirmations + 1 s slack);
+  - never switching before MIN_GREEN;
+  - only allowed transitions;
+  - determinism;
+  - a guard that every switch reason occurs.
+- These tests pass at `FC_NUM_RUNS=1000`. They run under a 120 s describe-level timeout, since
+  heavy runs exceed Vitest's 5 s default.
+- **Mutation check:** removing the MIN_GREEN rule makes 6 tests fail; removing the starvation
+  rule makes 4 fail. Both reverted.
+- Two existing tests were adjusted, with no product change: the seed test no longer asserts
+  JUNCTION_A's actual aspect (any server started on the test database confirms ALL_RED), and
+  the scheduling burst test has a 60 s budget.

@@ -13,6 +13,7 @@ import {
 import type { TransitionResult } from '../../domain/control/junction-state-machine.js';
 import { GOAL_ASPECTS, type GoalAspect } from '../../domain/junction/aspects.js';
 import type { OperatingMode } from '../../domain/junction/junction.js';
+import type { WaitingVehicle } from '../../domain/scheduling/scheduler.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { translateDatabaseError } from '../database/database-errors.js';
 import { toJsonObject } from '../database/json.js';
@@ -165,6 +166,25 @@ class PrismaControlTransaction implements ControlTransaction {
         await this.appendAudit(junctionId, effect.record, next.mode, context);
       }
     }
+  }
+
+  async loadWaitingVehicles(junctionId: string): Promise<WaitingVehicle[]> {
+    const rows = await this.tx.vehicle.findMany({
+      where: { junctionId, status: 'ACTIVE' },
+      select: { vehicleType: true, direction: true, arrivedAt: true },
+    });
+    // ACTIVE rows always have arrived_at (database CHECK).
+    return rows.flatMap((row) =>
+      row.arrivedAt
+        ? [
+            {
+              vehicleType: row.vehicleType,
+              direction: row.direction,
+              arrivedAt: row.arrivedAt.getTime(),
+            },
+          ]
+        : [],
+    );
   }
 
   async findCommand(commandId: string): Promise<CommandRecord | null> {

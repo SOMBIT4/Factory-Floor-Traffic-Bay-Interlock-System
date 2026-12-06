@@ -5,6 +5,8 @@ import {
   type TransitionResult,
 } from '../../domain/control/junction-state-machine.js';
 import type { ReportedSignals } from '../../domain/junction/reported-signals.js';
+import { decideGoal } from '../../domain/scheduling/scheduler.js';
+import { forEachWithConcurrency } from './bounded-concurrency.js';
 import {
   CommandJunctionMismatchError,
   JunctionNotFoundError,
@@ -22,6 +24,12 @@ import type { IdGenerator } from '../ports/id-generator.js';
 import type { JunctionExecutor } from '../ports/junction-executor.js';
 import type { Scheduler } from '../ports/scheduler.js';
 import type { SignalController } from '../ports/signal-controller.js';
+
+/**
+ * Background work (startup ticks, sweep) runs at most this many transactions at once, so live
+ * requests and controller ACKs always find a free pooled connection (pool default: 10).
+ */
+const BACKGROUND_CONCURRENCY = 3;
 
 export interface ControllerFeedback {
   readonly junctionId: string;
@@ -174,7 +182,7 @@ export class JunctionControlService {
   /** On startup: one TICK per junction issues initial commands and detects overdue ones. */
   async tickAll(): Promise<void> {
     const junctionIds = await this.deps.repository.listJunctionIds();
-    await Promise.all(junctionIds.map((id) => this.tickSafely(id)));
+    await forEachWithConcurrency(junctionIds, BACKGROUND_CONCURRENCY, (id) => this.tickSafely(id));
   }
 
   /**
@@ -189,13 +197,15 @@ export class JunctionControlService {
     const undispatched = await this.deps.repository.findUndispatched(
       new Date(this.deps.clock.now().getTime() - 2_000),
     );
-    await Promise.all(
-      undispatched
-        .filter((command) => inScope(command.junctionId))
-        .map((command) => this.dispatch(command)),
+    await forEachWithConcurrency(
+      undispatched.filter((command) => inScope(command.junctionId)),
+      BACKGROUND_CONCURRENCY,
+      (command) => this.dispatch(command),
     );
     const overdue = await this.deps.repository.findOverdueJunctions(this.deps.clock.now());
-    await Promise.all(overdue.filter(inScope).map((id) => this.tickSafely(id)));
+    await forEachWithConcurrency(overdue.filter(inScope), BACKGROUND_CONCURRENCY, (id) =>
+      this.tickSafely(id),
+    );
   }
 
   async tick(junctionId: string): Promise<void> {
@@ -227,13 +237,57 @@ export class JunctionControlService {
     const state = await tx.load(junctionId);
     if (!state) throw new JunctionNotFoundError(junctionId);
     const now = this.deps.clock.now();
-    const result = applyControlEvent(state, event, {
+    const transitionContext = {
       now: now.getTime(),
       nextCommandId: () => this.deps.ids.next(),
       policy: this.deps.policy,
-    });
+    };
+    const result = applyControlEvent(state, event, transitionContext);
     await tx.save(state, result, context, now);
-    return result;
+
+    // Scheduling (ED-012) runs on every input, in the same transaction, on the new state.
+    // It only proposes a goal; the goal goes through the same state machine and kernel.
+    const settled =
+      result.state.mode === 'AUTOMATIC' &&
+      !result.state.pendingCommand &&
+      result.state.actualAspect === result.state.goal.aspect;
+    if (!settled) return result;
+
+    const vehicles = await tx.loadWaitingVehicles(junctionId);
+    const decision = decideGoal(result.state, vehicles, now.getTime());
+    if (decision.kind === 'HOLD' && decision.recheckAt !== null) {
+      return {
+        ...result,
+        effects: [
+          ...result.effects,
+          { type: 'SCHEDULE_WAKEUP', at: decision.recheckAt, reason: 'SCHEDULE' },
+        ],
+      };
+    }
+    if (decision.kind !== 'SWITCH') return result;
+
+    const scheduled = applyControlEvent(
+      result.state,
+      {
+        type: 'GOAL_REQUESTED',
+        goal: decision.goal,
+        source: 'SCHEDULER',
+        reason: decision.reason,
+        details: decision.details,
+      },
+      transitionContext,
+    );
+    await tx.save(
+      result.state,
+      scheduled,
+      { actor: 'scheduler', requestId: context.requestId },
+      now,
+    );
+    return {
+      state: scheduled.state,
+      effects: [...result.effects, ...scheduled.effects],
+      ...(result.rejection ? { rejection: result.rejection } : {}),
+    };
   }
 
   private async run<T>(

@@ -96,6 +96,7 @@ export function buildApplication(
       createJunction: new CreateJunction(junctions),
       getJunction,
       listJunctions: new ListJunctions(junctions),
+      clock,
       // A new junction immediately commands its fail-safe ALL_RED (ED-006).
       startJunction: async (junctionId) => {
         await control.apply(junctionId, { type: 'TICK' }, { actor: 'api' });
@@ -105,6 +106,10 @@ export function buildApplication(
       new PrismaTelemetryRepository(prisma),
       executor,
       clock,
+      // A queue change re-evaluates the schedule through a TICK (executor, after commit).
+      (junctionId, at) => {
+        scheduler.scheduleWakeup(junctionId, at);
+      },
     ),
     junctionHistory: new GetJunctionHistory(junctions, new PrismaAuditRepository(prisma)),
     controller: {

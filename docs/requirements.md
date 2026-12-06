@@ -42,7 +42,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | TEL-001 | `POST /api/telemetry/events` | PDF | `telemetry.routes.ts` → IngestTelemetryEvent (executor + one transaction) | I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-002 | VEHICLE_ARRIVED / VEHICLE_CLEARED | PDF | Zod enum + domain rules (`vehicle-presence.ts`) | U, I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-003 | event_id, vehicle_id, vehicle_type, sequence_no, timestamp | PDF | `TelemetryEventRequestSchema` (ED-008, ED-053) | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
-| TEL-004 | Priority EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE | PDF | `priorityRank` / `compareVehiclePriority`; emergency counted separately in queues | U; I | 4, 6 | IN_PROGRESS — order and emergency count done; scheduling points Phase 6 |
+| TEL-004 | Priority EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE | PDF | Priority order + scheduling points (TRUCK 30, FORKLIFT 20, EMPLOYEE_VEHICLE 10); EMERGENCY scored 30 until preemption (ED-061) | U; I | 4, 6, 7 | IN_PROGRESS — scoring done; emergency preemption Phase 7 |
 | TEL-005 | Reject malformed payloads | PDF | 400 VALIDATION_ERROR (incl. AGV, future timestamp > 60 s, unknown fields); nothing stored | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-006 | Persistent dedup by event_id | PDF, MI | `telemetry_events` PK + payload hash; replay of stored outcome (ED-009, ED-049) | U; I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-007 | Out-of-order sequence_no handled safely | PDF | Per (junction, vehicle) last sequence; IGNORED_STALE; tombstones (ED-010) | U; P: `tests/property/vehicle-presence.property.test.ts`; I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
@@ -56,12 +56,12 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Scheduling (SCH)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| SCH-001 | Score by queue, priority, wait, starvation | PDF | ED-012 | U | 6 | NOT_STARTED |
-| SCH-002 | Formula documented | PDF | README §2 | doc | 6 | NOT_STARTED |
-| SCH-003 | Deterministic decisions | PDF | Pure reducer, injected time and ids, determinism lint rule (ED-046) | A; P (replay determinism) | 3, 6 | IN_PROGRESS — state machine deterministic; scheduler Phase 6 |
+| SCH-001 | Score by queue, priority, wait, starvation | PDF | `scheduler.ts`: points = 10 + priority + min(wait_s, 300); starvation 45 s (ED-012, ED-061) | U: `tests/unit/domain/scheduler.test.ts`; P: `tests/property/scheduling.property.test.ts`; I: `tests/integration/scheduling.test.ts` | 6 | AUTOMATED_TEST_VERIFIED |
+| SCH-002 | Formula documented | PDF | README §2 (formula, rules table, worked example, guarantees) | doc | 6 | IMPLEMENTED |
+| SCH-003 | Deterministic decisions | PDF | Pure scheduler + reducer, injected clock, determinism lint rule | A; U: `tests/unit/domain/scheduler.test.ts`; P: `tests/property/scheduling.property.test.ts` (replay) | 3, 6 | AUTOMATED_TEST_VERIFIED |
 | SCH-004 | No blocking sleep; non-blocking timers | PDF | Domain returns `SCHEDULE_WAKEUP`; `TimerScheduler` only enqueues TICKs; nothing blocks (ED-057) | A; U: `tests/unit/infrastructure/timer-scheduler.test.ts`; I | 3, 5 | AUTOMATED_TEST_VERIFIED |
-| SCH-005 | Min/max green + hysteresis | ENG | ED-012 | U | 6 | NOT_STARTED |
-| SCH-006 | Stale/duplicate timer callbacks harmless | MI | TICK re-derives due work from persisted deadlines; early fire re-arms; duplicate instants collapse (ED-057) | U; C | 5–6 | AUTOMATED_TEST_VERIFIED |
+| SCH-005 | Min/max green + hysteresis | ENG | MIN_GREEN 10 s, MAX_GREEN 60 s, +20 margin; boundaries tested | U: `tests/unit/domain/scheduler.test.ts`; P: `tests/property/scheduling.property.test.ts` (never switches before MIN_GREEN); I: `tests/integration/scheduling.test.ts` | 6 | AUTOMATED_TEST_VERIFIED |
+| SCH-006 | Stale/duplicate timer callbacks harmless | MI | TICK re-derives everything from persisted state; duplicate instants collapse; scheduler only acts when settled | U; C: `tests/concurrency/scheduling-burst.test.ts` | 5–6 | AUTOMATED_TEST_VERIFIED |
 
 ## Emergency and manual (EMG / MAN)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |

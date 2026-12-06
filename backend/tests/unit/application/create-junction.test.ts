@@ -36,6 +36,7 @@ class FakeJunctionRepository implements JunctionRepository {
         EAST: EMPTY_QUEUE,
         WEST: EMPTY_QUEUE,
       },
+      waitingVehicles: [],
       state: {
         ...junction.initialState,
         desiredSince: now,

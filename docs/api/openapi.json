@@ -394,6 +394,9 @@
           "queues": {
             "$ref": "#/components/schemas/Queues"
           },
+          "scheduling": {
+            "$ref": "#/components/schemas/Scheduling"
+          },
           "fault_reason": {
             "type": [
               "string",
@@ -432,6 +435,7 @@
           "controller_status",
           "sync_status",
           "queues",
+          "scheduling",
           "fault_reason",
           "revision",
           "created_at",
@@ -560,6 +564,67 @@
           "count",
           "emergency_count",
           "oldest_arrival_at"
+        ]
+      },
+      "Scheduling": {
+        "type": "object",
+        "properties": {
+          "NS": {
+            "$ref": "#/components/schemas/AxisScheduling"
+          },
+          "EW": {
+            "$ref": "#/components/schemas/AxisScheduling"
+          },
+          "green_elapsed_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Time since the current green was confirmed (null when not green)"
+          }
+        },
+        "required": [
+          "NS",
+          "EW",
+          "green_elapsed_ms"
+        ],
+        "description": "Scheduler inputs at server_time (ED-012)"
+      },
+      "AxisScheduling": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "emergency_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sum over waiting vehicles of 10 + priority + min(wait_s, 300)"
+          },
+          "oldest_wait_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "starved": {
+            "type": "boolean",
+            "description": "Oldest vehicle has waited >= 45 s"
+          }
+        },
+        "required": [
+          "count",
+          "emergency_count",
+          "score",
+          "oldest_wait_s",
+          "starved"
         ]
       },
       "CreateJunctionRequest": {

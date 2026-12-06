@@ -87,7 +87,7 @@ export function applyControlEvent(
 
   switch (event.type) {
     case 'GOAL_REQUESTED':
-      requestGoal(t, event.goal, event.source, event.reason);
+      requestGoal(t, event.goal, event.source, event.reason, event.details);
       break;
     case 'TICK':
       detectAckTimeout(t);
@@ -107,7 +107,13 @@ export function applyControlEvent(
   return t.result();
 }
 
-function setGoal(t: Transition, aspect: GoalAspect, source: GoalSource, reason?: string): void {
+function setGoal(
+  t: Transition,
+  aspect: GoalAspect,
+  source: GoalSource,
+  reason?: string,
+  details?: Readonly<Record<string, unknown>>,
+): void {
   const previous = t.state.goal;
   if (previous.aspect === aspect && previous.source === source) return;
   t.update({ goal: { aspect, source, since: t.now } });
@@ -116,6 +122,7 @@ function setGoal(t: Transition, aspect: GoalAspect, source: GoalSource, reason?:
     to: aspect,
     source,
     ...(reason === undefined ? {} : { reason }),
+    ...(details === undefined ? {} : { details }),
   });
 }
 
@@ -131,6 +138,7 @@ function requestGoal(
   goal: GoalAspect,
   source: GoalSource,
   reason: string | undefined,
+  details?: Readonly<Record<string, unknown>>,
 ): void {
   if (t.state.mode === 'DEGRADED' && isGreen(goal)) {
     t.rejection = {
@@ -140,7 +148,7 @@ function requestGoal(
     t.record('GOAL_REJECTED', { goal, source, code: t.rejection.code });
     return;
   }
-  setGoal(t, goal, source, reason);
+  setGoal(t, goal, source, reason, details);
 }
 
 /**

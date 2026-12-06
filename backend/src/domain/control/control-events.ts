@@ -10,6 +10,8 @@ export type ControlEvent =
       readonly goal: GoalAspect;
       readonly source: Exclude<GoalSource, 'FAIL_SAFE' | 'INITIALIZATION'>;
       readonly reason?: string;
+      /** Why the goal was requested (e.g. scheduler scores); recorded in the audit details. */
+      readonly details?: Readonly<Record<string, unknown>>;
     }
   /** Time has passed: advance clearance-gated steps, detect acknowledgement timeouts. */
   | { readonly type: 'TICK' }
