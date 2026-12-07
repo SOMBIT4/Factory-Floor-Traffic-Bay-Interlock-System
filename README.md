@@ -20,16 +20,49 @@ The operator console visualises and exercises all of it live.
 > [§5](#5-implementation-status--next-steps).
 >
 > **Deliverables:**
+> - **Live demo:** see [Live deployment](#live-deployment).
 > - **Source code:** this repository.
 > - **README:** this file.
 > - **API docs:** Swagger UI at `/api-docs`; [`docs/api/openapi.json`](docs/api/openapi.json)
 >   (OpenAPI 3.1, importable into Postman); [`docs/api/README.md`](docs/api/README.md)
 >   (endpoint guide and curl walkthrough).
 
+## Live deployment
+
+| Component | Hosted on | Technology |
+|---|---|---|
+| Operator console | Vercel | Next.js, React, TypeScript |
+| Backend API | Render | Node.js, Express, TypeScript |
+| Database | Neon | PostgreSQL 17, accessed through Prisma |
+| API documentation | Render, served by the backend | Swagger UI and OpenAPI |
+
+### Live links
+
+- [Operator console](https://factory-floor-traffic-bay-interlock-six.vercel.app/): monitor
+  junctions and use the simulator controls.
+- [Swagger UI](https://factory-floor-traffic-bay-interlock-ql6k.onrender.com/api-docs/): explore
+  and test the API endpoints.
+- [OpenAPI specification](https://factory-floor-traffic-bay-interlock-ql6k.onrender.com/api-docs.json):
+  download the machine-readable API definition.
+- [API health check](https://factory-floor-traffic-bay-interlock-ql6k.onrender.com/api/health):
+  check API and database connectivity.
+- [Junction A](https://factory-floor-traffic-bay-interlock-ql6k.onrender.com/api/junctions/JUNCTION_A):
+  view the seeded junction as JSON.
+
+The frontend calls the Render API, which reads and writes junction data in Neon. The database
+connection string is stored in the backend environment.
+
+> **Note:** this is a public demo. There is no authentication (see
+> [§4.2](#42-domain-and-safety-assumptions)), so all visitors share the same junctions and their
+> state. To explore freely, create your own junction with **New junction** in the console. The
+> backend must run as a single instance (see [§1.2](#12-race-condition-prevention)), so keep the
+> Render service at one instance.
+
 ---
 
 ## Contents
 
+- [Live deployment](#live-deployment)
 - [Highlights](#highlights)
 - [System overview](#system-overview)
 - [Technology stack](#technology-stack)
