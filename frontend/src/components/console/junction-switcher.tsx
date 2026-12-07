@@ -1,6 +1,6 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 import type { JunctionSummary } from '@/lib/api/schemas';
 
@@ -18,6 +18,8 @@ export function JunctionSwitcher({
   loading?: boolean;
 }) {
   const router = useRouter();
+  // Stay on the same view (live or history) when switching junctions.
+  const onHistory = usePathname().endsWith('/history');
   const known = junctions.some((junction) => junction.junction_id === selectedId);
 
   return (
@@ -28,7 +30,9 @@ export function JunctionSwitcher({
         value={known ? selectedId : ''}
         disabled={disabled || junctions.length === 0}
         onChange={(event) => {
-          router.push(`/junctions/${encodeURIComponent(event.target.value)}`);
+          router.push(
+            `/junctions/${encodeURIComponent(event.target.value)}${onHistory ? '/history' : ''}`,
+          );
         }}
       >
         {!known && (

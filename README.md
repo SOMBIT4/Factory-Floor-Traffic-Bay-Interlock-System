@@ -286,6 +286,13 @@ and never decides anything itself; every safety rule stays in the backend.
   duplicate counted once, the queue grew by exactly 3, the emergency won over the manual
   request (whichever was processed first), the junction serves the emergency, and no conflicting
   greens or illegal transitions were observed. In live runs all five started within 1.3 ms.
+- **Audit history (tab).** `/junctions/<id>/history` shows the append-only audit log newest
+  first, filtered on the server by event type (25 types, grouped), direction, mode and time
+  range. Filters live in the URL, so a filtered view can be reloaded or shared. Each entry has a
+  plain-word summary ("Goal all red → North–South green: score advantage (NS 120 vs EW 30
+  pts)", "Fault: no acknowledgement in time → fail-safe"), its mode, direction and actor, and
+  expands to the full recorded details and request id. Older entries load with the backend's
+  keyset cursor; the first page refreshes every 3 s (can be paused).
 - **Honest under failure.** If the backend is unreachable, a banner says so and retries
   automatically. The last known values stay visible but are marked "out of date" and faded, so a
   stale "Online / In sync" is never mistaken for the current state. Errors show the backend's
@@ -533,7 +540,7 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Operator console foundation: typed API client (responses validated against the documented contract), junction switcher with the selection in the URL, create-junction form with server errors on the fields, backend health light, outage banner, stale data marked out of date | Done |
 | Operator console: live intersection view (desired vs actual per approach, queues, mode, controller, pending command, emergency/manual/fault banners, scheduling inputs; 1 s polling, animated) | Done |
 | Operator console: traffic, emergency, manual override and controller controls; 1-click concurrent stress test with verdict | Done |
-| Operator console: filterable audit view | Not started |
+| Operator console: filterable audit history (event type, direction, mode, time range; URL filters, summaries, details, paging, auto-refresh) | Done |
 
 **Backend quality gate (hardening phase).**
 - Clean `npm ci` (0 audit findings), then type-check, lint, format check and build all pass.
@@ -560,7 +567,6 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 - **Simulator settings are not persisted.** They return to AUTO_ACK after a restart (ED-073).
 
 **Next steps.**
-- Operator console: a filterable audit view (event type, direction, mode).
 - Final OpenAPI export and submission checklist.
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

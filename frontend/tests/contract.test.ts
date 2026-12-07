@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   CONTROLLER_STATUSES,
   ControllerAckResponseSchema,
+  HistoryResponseSchema,
   JunctionSnapshotSchema,
   OperatorCommandResponseSchema,
   SIMULATOR_MODES,
@@ -22,6 +23,7 @@ import {
   SYNC_STATUSES,
   TIMING_LIMITS_MS,
 } from '@/lib/api/schemas';
+import { AUDIT_TYPES } from '@/lib/audit-events';
 
 /**
  * The console mirrors the backend contract by hand (no code generator). This test compares the
@@ -165,5 +167,31 @@ describe('write-side mirrors', () => {
     expect([...SIMULATOR_RESPONSES]).toEqual(
       update.properties?.next_response?.enum?.filter((value) => value !== null),
     );
+  });
+});
+
+describe('audit history mirror', () => {
+  it('HistoryResponse matches field by field', () => {
+    expect(
+      compare(HistoryResponseSchema, schemas.HistoryResponse as OpenApiNode, 'history'),
+    ).toEqual([]);
+  });
+
+  it('every event type the console names is one the backend records', () => {
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = resolve(dir, name);
+        if (statSync(path).isDirectory()) {
+          if (name !== 'generated') walk(path);
+        } else if (path.endsWith('.ts')) sources.push(readFileSync(path, 'utf8'));
+      }
+    };
+    walk(resolve(process.cwd(), '../backend/src'));
+    const backend = sources.join('\n');
+    const missing = Object.keys(AUDIT_TYPES).filter((type) => !backend.includes(`'${type}'`));
+    expect(missing).toEqual([]);
+    // Self-check: the scan really reads the backend.
+    expect(backend).toContain("record('GOAL_CHANGED'");
   });
 });

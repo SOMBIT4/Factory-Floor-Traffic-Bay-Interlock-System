@@ -2,6 +2,8 @@ import { apiFetch } from './client';
 import {
   ControllerAckResponseSchema,
   CreatedJunctionSchema,
+  HistoryResponseSchema,
+  type HistoryFilters,
   OperatorCommandResponseSchema,
   SimulatorStateSchema,
   TelemetryEventResponseSchema,
@@ -69,5 +71,31 @@ export function updateSimulator(junctionId: string, update: SimulatorUpdate) {
     `/api/controller/simulator/${encodeURIComponent(junctionId)}`,
     SimulatorStateSchema,
     { method: 'PUT', body: update },
+  );
+}
+
+export const HISTORY_PAGE_SIZE = 50;
+
+/** Query string for the history endpoint; empty filters are left out. */
+export function historyQuery(filters: HistoryFilters, cursor?: string): string {
+  const params = new URLSearchParams({ limit: String(HISTORY_PAGE_SIZE) });
+  for (const key of ['event_type', 'direction', 'mode', 'from', 'to'] as const) {
+    const value = filters[key];
+    if (value) params.set(key, value);
+  }
+  if (cursor) params.set('cursor', cursor);
+  return params.toString();
+}
+
+export function getHistory(
+  junctionId: string,
+  filters: HistoryFilters,
+  cursor?: string,
+  signal?: AbortSignal,
+) {
+  return apiFetch(
+    `/api/junctions/${encodeURIComponent(junctionId)}/history?${historyQuery(filters, cursor)}`,
+    HistoryResponseSchema,
+    { signal },
   );
 }
