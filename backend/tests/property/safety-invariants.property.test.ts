@@ -50,7 +50,10 @@ type Action =
   | { kind: 'ackWrongId'; dt: number }
   | { kind: 'nackPending'; dt: number }
   | { kind: 'status'; status: 'ONLINE' | 'OFFLINE' }
-  | { kind: 'reset' };
+  | { kind: 'reset' }
+  | { kind: 'emergency'; axis: 'NS' | 'EW' | null }
+  | { kind: 'manual'; axis: 'NS' | 'EW'; durationMs: number }
+  | { kind: 'returnToAutomatic' };
 
 const colour = fc.constantFrom(...SIGNAL_COLOURS);
 const randomSignals = fc.record({ NORTH: colour, SOUTH: colour, EAST: colour, WEST: colour });
@@ -88,6 +91,22 @@ const action: fc.Arbitrary<Action> = fc.oneof(
     }),
   },
   { weight: 1, arbitrary: fc.constant({ kind: 'reset' as const }) },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      kind: fc.constant('emergency' as const),
+      axis: fc.constantFrom('NS' as const, 'EW' as const, null),
+    }),
+  },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      kind: fc.constant('manual' as const),
+      axis: fc.constantFrom('NS' as const, 'EW' as const),
+      durationMs: fc.integer({ min: 10_000, max: 60_000 }),
+    }),
+  },
+  { weight: 1, arbitrary: fc.constant({ kind: 'returnToAutomatic' as const }) },
 );
 
 const timing: fc.Arbitrary<JunctionTiming> = fc.record({
@@ -155,6 +174,21 @@ function simulate(junctionTiming: JunctionTiming, actions: readonly Action[]): S
       case 'reset':
         event = { type: 'FAULT_RESET_REQUESTED', requestedBy: 'prop-test' };
         break;
+      case 'emergency':
+        event = { type: 'EMERGENCY_UPDATE', axis: a.axis, count: a.axis ? 1 : 0 };
+        break;
+      case 'manual':
+        event = {
+          type: 'MANUAL_GREEN_REQUESTED',
+          axis: a.axis,
+          durationMs: a.durationMs,
+          commandId: `op-${String(counter)}`,
+          operatorId: 'prop-test',
+        };
+        break;
+      case 'returnToAutomatic':
+        event = { type: 'RETURN_TO_AUTOMATIC_REQUESTED', operatorId: 'prop-test' };
+        break;
     }
     const result = applyControlEvent(state, event, {
       now,
@@ -220,6 +254,7 @@ function checkStep({ before, event, result, now }: Step, confirmedHistory: Confi
     // 6. No green while DEGRADED, unknown, or without an ONLINE controller.
     if (isGreen(command.target)) {
       if (after.mode === 'DEGRADED') fail('green commanded while DEGRADED');
+      if (before.mode === 'DEGRADED' && after.mode === 'DEGRADED') fail('green in DEGRADED');
       if (command.from === 'UNKNOWN') fail('green commanded from UNKNOWN');
       if (after.controllerStatus !== 'ONLINE') fail('green commanded without ONLINE controller');
     }
@@ -228,7 +263,9 @@ function checkStep({ before, event, result, now }: Step, confirmedHistory: Confi
 
   // 7. DEGRADED is left only through a reset whose preconditions hold.
   if (before.mode === 'DEGRADED' && after.mode !== 'DEGRADED') {
-    if (event.type !== 'FAULT_RESET_REQUESTED') fail('left DEGRADED without a reset');
+    if (event.type !== 'FAULT_RESET_REQUESTED' && event.type !== 'RETURN_TO_AUTOMATIC_REQUESTED') {
+      fail('left DEGRADED without a reset');
+    }
     if (
       before.controllerStatus !== 'ONLINE' ||
       before.actualAspect !== 'ALL_RED' ||
@@ -237,9 +274,17 @@ function checkStep({ before, event, result, now }: Step, confirmedHistory: Confi
       fail('reset accepted without its preconditions');
     }
   }
-  if (after.mode !== before.mode && !['DEGRADED', 'AUTOMATIC'].includes(after.mode)) {
-    fail(`unexpected mode change to ${after.mode}`);
+  // 10. Mode consistency (ED-013, ED-014): MANUAL always has an override, EMERGENCY always
+  //     an emergency axis, and while EMERGENCY no green is commanded for the other axis.
+  if (after.mode === 'MANUAL' && !after.manualOverride) fail('MANUAL without an override');
+  if (after.mode === 'EMERGENCY' && !after.emergencyAxis) fail('EMERGENCY without an axis');
+  if (after.mode === 'EMERGENCY' && after.emergencyAxis) {
+    const other = after.emergencyAxis === 'NS' ? 'EW_GREEN' : 'NS_GREEN';
+    if (commands.some((command) => command.target === other)) {
+      fail('green commanded for the non-emergency axis during EMERGENCY');
+    }
   }
+  if (after.manualOverride && after.manualOverride.expiresAt <= now) fail('expired override kept');
 
   // 8. Actual changes only on a matching ACK, or to UNKNOWN on a fault.
   if (after.actualAspect !== before.actualAspect && after.actualAspect !== 'UNKNOWN') {
@@ -349,7 +394,7 @@ describe('safety invariants hold for any sequence of events (property-based)', (
         for (const { result } of simulate(t, actions)) {
           for (const command of issuedCommands(result))
             seen.add(`${command.from}->${command.target}`);
-          if (result.state.mode === 'DEGRADED') seen.add('DEGRADED');
+          seen.add(result.state.mode);
           if (result.rejection) seen.add(result.rejection.code);
         }
       }),
@@ -367,6 +412,10 @@ describe('safety invariants hold for any sequence of events (property-based)', (
         'DEGRADED',
         'JUNCTION_DEGRADED',
         'RECOVERY_PRECONDITIONS_NOT_MET',
+        'EMERGENCY',
+        'MANUAL',
+        'EMERGENCY_ACTIVE',
+        'MANUAL_TRANSITION_IN_PROGRESS',
       ]),
     );
   });

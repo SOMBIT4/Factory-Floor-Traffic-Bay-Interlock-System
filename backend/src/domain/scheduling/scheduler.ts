@@ -19,11 +19,11 @@ import type { VehicleType } from '../telemetry/telemetry.js';
 export const BASE_POINTS = 10;
 
 /**
- * Priority points per vehicle type (ED-012). EMERGENCY is scored like the highest defined
- * priority until emergency preemption (ED-013) is implemented; it then preempts instead.
+ * Priority points per vehicle type (ED-012). EMERGENCY vehicles are not scored: they preempt
+ * through EMERGENCY mode (ED-013). The entry only completes the type map.
  */
 export const PRIORITY_POINTS: Readonly<Record<VehicleType, number>> = {
-  EMERGENCY: 30,
+  EMERGENCY: 0,
   TRUCK: 30,
   FORKLIFT: 20,
   EMPLOYEE_VEHICLE: 10,
@@ -86,8 +86,12 @@ export function axisDemand(vehicles: readonly WaitingVehicle[], now: Instant): D
   const acc = { NS: empty(), EW: empty() };
   for (const vehicle of vehicles) {
     const axis = acc[axisOfDirection(vehicle.direction)];
+    if (vehicle.vehicleType === 'EMERGENCY') {
+      // Emergency vehicles preempt through EMERGENCY mode (ED-013); they are not scored.
+      axis.emergencyCount += 1;
+      continue;
+    }
     axis.count += 1;
-    if (vehicle.vehicleType === 'EMERGENCY') axis.emergencyCount += 1;
     axis.score += vehiclePoints(vehicle, now);
     axis.oldest =
       axis.oldest === null ? vehicle.arrivedAt : Math.min(axis.oldest, vehicle.arrivedAt);
@@ -237,4 +241,15 @@ export function decideGoal(
     demand,
     recheckAt: Math.min(now + RECHECK_MS, state.actualSince + maxGreenMs),
   };
+}
+
+/** Axis of the oldest waiting emergency vehicle (FIFO, ED-013) and how many are waiting. */
+export function oldestEmergency(
+  vehicles: readonly WaitingVehicle[],
+): { readonly axis: Axis; readonly count: number } | null {
+  const emergencies = vehicles
+    .filter((vehicle) => vehicle.vehicleType === 'EMERGENCY')
+    .sort((a, b) => a.arrivedAt - b.arrivedAt || (a.direction < b.direction ? -1 : 1));
+  const [first] = emergencies;
+  return first ? { axis: axisOfDirection(first.direction), count: emergencies.length } : null;
 }

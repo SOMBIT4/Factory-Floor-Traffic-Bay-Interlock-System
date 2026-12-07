@@ -12,6 +12,10 @@ import {
   SimulatorStateSchema,
   SimulatorUpdateSchema,
 } from '../api/validators/controller.schemas.js';
+import {
+  OperatorCommandRequestSchema,
+  OperatorCommandResponseSchema,
+} from '../api/validators/command.schemas.js';
 import { HistoryQuerySchema, HistoryResponseSchema } from '../api/validators/history.schemas.js';
 import {
   CreateJunctionRequestSchema,
@@ -285,12 +289,45 @@ export function buildOpenApiDocument(): OpenApiDocument {
     },
   });
 
+  registry.registerPath({
+    method: 'post',
+    path: '/api/junctions/{junctionId}/commands',
+    tags: ['Operator'],
+    summary: 'Operator command: MANUAL_GREEN_REQUEST or RETURN_TO_AUTOMATIC',
+    description:
+      'Intents only: the safety kernel still enforces yellow >= 5 s and all-red >= 2 s. ' +
+      'MANUAL_GREEN_REQUEST holds an axis green for duration_seconds (re-sending the same axis ' +
+      'refreshes the expiry). Rejected with 409 EMERGENCY_ACTIVE, JUNCTION_DEGRADED or ' +
+      'MANUAL_TRANSITION_IN_PROGRESS. RETURN_TO_AUTOMATIC ends manual control, cancels a ' +
+      'suspended override during an emergency, or resets a fault (409 ' +
+      'RECOVERY_PRECONDITIONS_NOT_MET until the controller is ONLINE and ALL_RED is confirmed). ' +
+      'Idempotent by command_id.',
+    request: {
+      params: JunctionIdParamsSchema,
+      body: {
+        required: true,
+        content: { 'application/json': { schema: OperatorCommandRequestSchema } },
+      },
+    },
+    responses: {
+      202: {
+        description: 'Command accepted (or an identical command replayed)',
+        headers: requestIdHeader,
+        content: { 'application/json': { schema: OperatorCommandResponseSchema } },
+      },
+      400: errorResponse('Request validation failed', 'VALIDATION_ERROR'),
+      404: errorResponse('Junction JUNCTION_Z was not found', 'JUNCTION_NOT_FOUND'),
+      409: errorResponse('An emergency vehicle has priority', 'EMERGENCY_ACTIVE'),
+      503: databaseUnavailable,
+    },
+  });
+
   const generator = new OpenApiGeneratorV31(registry.definitions);
   return generator.generateDocument({
     openapi: '3.1.0',
     info: {
       title: 'Factory Floor Traffic & Bay Interlock System API',
-      version: '0.5.0',
+      version: '0.7.0',
       description:
         'Event-driven signal control for internal factory junctions. Clients submit intents ' +
         'and telemetry only; the backend decides signal phases and enforces safety interlocks. ' +
@@ -301,6 +338,7 @@ export function buildOpenApiDocument(): OpenApiDocument {
       { name: 'Junctions', description: 'Junction configuration and state' },
       { name: 'Telemetry', description: 'Vehicle arrivals and clearances' },
       { name: 'Audit', description: 'Append-only history' },
+      { name: 'Operator', description: 'Manual override and fault reset' },
       {
         name: 'Controller',
         description: 'Signal controller feedback and the simulated controller',

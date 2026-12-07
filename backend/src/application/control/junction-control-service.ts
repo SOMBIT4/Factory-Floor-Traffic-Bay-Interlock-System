@@ -5,9 +5,13 @@ import {
   type TransitionResult,
 } from '../../domain/control/junction-state-machine.js';
 import type { ReportedSignals } from '../../domain/junction/reported-signals.js';
-import { decideGoal } from '../../domain/scheduling/scheduler.js';
+import { decideGoal, oldestEmergency } from '../../domain/scheduling/scheduler.js';
+import { axisOfDirection } from '../../domain/junction/aspects.js';
+import type { Direction } from '../../domain/junction/junction.js';
+import type { ControlEffect } from '../../domain/control/control-effects.js';
 import { forEachWithConcurrency } from './bounded-concurrency.js';
 import {
+  CommandIdConflictError,
   CommandJunctionMismatchError,
   JunctionNotFoundError,
   UnknownCommandError,
@@ -21,6 +25,7 @@ import type {
   ControlTransaction,
 } from '../ports/control-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
+import { createHash } from 'node:crypto';
 import type { JunctionExecutor } from '../ports/junction-executor.js';
 import type { Scheduler } from '../ports/scheduler.js';
 import type { SignalController } from '../ports/signal-controller.js';
@@ -30,6 +35,41 @@ import type { SignalController } from '../ports/signal-controller.js';
  * requests and controller ACKs always find a free pooled connection (pool default: 10).
  */
 const BACKGROUND_CONCURRENCY = 3;
+
+export interface OperatorCommandInput {
+  readonly junctionId: string;
+  readonly commandId: string;
+  readonly type: 'MANUAL_GREEN_REQUEST' | 'RETURN_TO_AUTOMATIC';
+  readonly operatorId: string;
+  /** MANUAL_GREEN_REQUEST only. */
+  readonly direction: Direction;
+  /** MANUAL_GREEN_REQUEST only: 10-900 (ED-014). */
+  readonly durationSeconds: number;
+  readonly reason?: string | undefined;
+  readonly requestId?: string | undefined;
+}
+
+export interface OperatorCommandResult {
+  /** ACCEPTED (outcome) or REJECTED (code, message), plus mode, goal, manual_expires_at. */
+  readonly result: Readonly<Record<string, unknown>>;
+  readonly duplicate: boolean;
+}
+
+/** SHA-256 of the command payload (not the request id): same id + same payload = duplicate. */
+function operatorCommandHash(command: OperatorCommandInput): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        command.junctionId,
+        command.type,
+        command.operatorId,
+        command.type === 'MANUAL_GREEN_REQUEST' ? command.direction : null,
+        command.type === 'MANUAL_GREEN_REQUEST' ? command.durationSeconds : null,
+        command.reason ?? null,
+      ]),
+    )
+    .digest('hex');
+}
 
 export interface ControllerFeedback {
   readonly junctionId: string;
@@ -242,52 +282,114 @@ export class JunctionControlService {
       nextCommandId: () => this.deps.ids.next(),
       policy: this.deps.policy,
     };
-    const result = applyControlEvent(state, event, transitionContext);
-    await tx.save(state, result, context, now);
 
-    // Scheduling (ED-012) runs on every input, in the same transaction, on the new state.
-    // It only proposes a goal; the goal goes through the same state machine and kernel.
-    const settled =
-      result.state.mode === 'AUTOMATIC' &&
-      !result.state.pendingCommand &&
-      result.state.actualAspect === result.state.goal.aspect;
-    if (!settled) return result;
-
-    const vehicles = await tx.loadWaitingVehicles(junctionId);
-    const decision = decideGoal(result.state, vehicles, now.getTime());
-    if (decision.kind === 'HOLD' && decision.recheckAt !== null) {
-      return {
-        ...result,
-        effects: [
-          ...result.effects,
-          { type: 'SCHEDULE_WAKEUP', at: decision.recheckAt, reason: 'SCHEDULE' },
-        ],
-      };
-    }
-    if (decision.kind !== 'SWITCH') return result;
-
-    const scheduled = applyControlEvent(
-      result.state,
-      {
-        type: 'GOAL_REQUESTED',
-        goal: decision.goal,
-        source: 'SCHEDULER',
-        reason: decision.reason,
-        details: decision.details,
-      },
-      transitionContext,
-    );
-    await tx.save(
-      result.state,
-      scheduled,
-      { actor: 'scheduler', requestId: context.requestId },
-      now,
-    );
-    return {
-      state: scheduled.state,
-      effects: [...result.effects, ...scheduled.effects],
-      ...(result.rejection ? { rejection: result.rejection } : {}),
+    // Each step is applied to the previous step's state and saved (revision-checked) in the
+    // same transaction; effects accumulate and run after commit.
+    let current = state;
+    const effects: ControlEffect[] = [];
+    const step = async (next: ControlEvent, actor: ChangeContext): Promise<TransitionResult> => {
+      const result = applyControlEvent(current, next, transitionContext);
+      await tx.save(current, result, actor, now);
+      current = result.state;
+      effects.push(...result.effects);
+      return result;
     };
+
+    const primary = await step(event, context);
+    const vehicles = await tx.loadWaitingVehicles(junctionId);
+
+    // 1. Emergency arbitration (ED-013): FIFO by the oldest waiting emergency vehicle.
+    const emergency = oldestEmergency(vehicles);
+    if ((emergency?.axis ?? null) !== current.emergencyAxis) {
+      await step(
+        { type: 'EMERGENCY_UPDATE', axis: emergency?.axis ?? null, count: emergency?.count ?? 0 },
+        { actor: 'arbitration', requestId: context.requestId },
+      );
+    }
+
+    // 2. Scheduling (ED-012): only in AUTOMATIC and when settled; it only proposes a goal.
+    const decision = decideGoal(current, vehicles, now.getTime());
+    if (decision.kind === 'HOLD' && decision.recheckAt !== null) {
+      effects.push({ type: 'SCHEDULE_WAKEUP', at: decision.recheckAt, reason: 'SCHEDULE' });
+    } else if (decision.kind === 'SWITCH') {
+      await step(
+        {
+          type: 'GOAL_REQUESTED',
+          goal: decision.goal,
+          source: 'SCHEDULER',
+          reason: decision.reason,
+          details: decision.details,
+        },
+        { actor: 'scheduler', requestId: context.requestId },
+      );
+    }
+
+    return {
+      state: current,
+      effects,
+      ...(primary.rejection ? { rejection: primary.rejection } : {}),
+      ...(primary.outcome ? { outcome: primary.outcome } : {}),
+    };
+  }
+
+  /**
+   * Operator command (MAN-001..006): idempotent by command_id. A new command is applied through
+   * the state machine and its result stored in the same transaction; a repeat returns the
+   * stored result (`duplicate: true`); the same id with a different payload is a conflict.
+   */
+  async submitOperatorCommand(command: OperatorCommandInput): Promise<OperatorCommandResult> {
+    const payloadHash = operatorCommandHash(command);
+    return this.run<OperatorCommandResult>(command.junctionId, async (tx) => {
+      const existing = await tx.findOperatorCommand(command.commandId);
+      if (existing) {
+        if (existing.payloadHash !== payloadHash || existing.junctionId !== command.junctionId) {
+          throw new CommandIdConflictError(command.commandId);
+        }
+        return { value: { result: existing.result, duplicate: true }, result: null };
+      }
+
+      const event: ControlEvent =
+        command.type === 'MANUAL_GREEN_REQUEST'
+          ? {
+              type: 'MANUAL_GREEN_REQUESTED',
+              axis: axisOfDirection(command.direction),
+              durationMs: command.durationSeconds * 1000,
+              commandId: command.commandId,
+              operatorId: command.operatorId,
+              ...(command.reason === undefined ? {} : { reason: command.reason }),
+            }
+          : { type: 'RETURN_TO_AUTOMATIC_REQUESTED', operatorId: command.operatorId };
+
+      const transition = await this.transition(tx, command.junctionId, event, {
+        actor: `operator:${command.operatorId}`,
+        requestId: command.requestId,
+      });
+      const state = transition.state;
+      const result: Record<string, unknown> = transition.rejection
+        ? {
+            status: 'REJECTED',
+            code: transition.rejection.code,
+            message: transition.rejection.message,
+            ...(transition.rejection.details ? { details: transition.rejection.details } : {}),
+          }
+        : { status: 'ACCEPTED', outcome: transition.outcome ?? 'NO_CHANGE' };
+      result.mode = state.mode;
+      result.goal = state.goal.aspect;
+      result.manual_expires_at = state.manualOverride
+        ? new Date(state.manualOverride.expiresAt).toISOString()
+        : null;
+
+      await tx.insertOperatorCommand({
+        commandId: command.commandId,
+        junctionId: command.junctionId,
+        type: command.type,
+        operatorId: command.operatorId,
+        payloadHash,
+        result,
+        receivedAt: this.deps.clock.now(),
+      });
+      return { value: { result, duplicate: false }, result: transition };
+    });
   }
 
   private async run<T>(

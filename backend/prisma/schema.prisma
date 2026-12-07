@@ -75,11 +75,12 @@ model Junction {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  state           JunctionState?
-  commands        ControllerCommand[]
-  auditLogs       AuditLog[]
-  telemetryEvents TelemetryEvent[]
-  vehicles        Vehicle[]
+  state            JunctionState?
+  commands         ControllerCommand[]
+  operatorCommands OperatorCommand[]
+  auditLogs        AuditLog[]
+  telemetryEvents  TelemetryEvent[]
+  vehicles         Vehicle[]
 
   @@map("junctions")
 }
@@ -173,6 +174,13 @@ model JunctionState {
   goalSince        DateTime         @default(now()) @map("goal_since") @db.Timestamptz(3)
   /// While actual is UNKNOWN: aspects the signals might be showing (fail-safe descent, ED-045).
   possibleAspects  SignalAspect[]   @default([]) @map("possible_aspects")
+  /// Axis of the oldest waiting emergency vehicle (ED-013), or null.
+  emergencyAxis    SignalAxis?      @map("emergency_axis")
+  /// Manual override (ED-014): all four set together, or all null.
+  manualAxis       SignalAxis?      @map("manual_axis")
+  manualExpiresAt  DateTime?        @map("manual_expires_at") @db.Timestamptz(3)
+  manualCommandId  String?          @map("manual_command_id") @db.VarChar(64)
+  manualOperatorId String?          @map("manual_operator_id") @db.VarChar(64)
   revision         Int              @default(0)
   updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -239,4 +247,32 @@ model ControllerCommand {
 
   @@index([junctionId, issuedAt], map: "controller_commands_junction_issued_idx")
   @@map("controller_commands")
+}
+
+enum SignalAxis {
+  NS
+  EW
+}
+
+enum OperatorCommandType {
+  MANUAL_GREEN_REQUEST
+  RETURN_TO_AUTOMATIC
+}
+
+/// Operator commands, idempotent by command_id (ED-014, MAN-006). The stored result is
+/// replayed for a repeated command_id. Append-only.
+model OperatorCommand {
+  commandId   String              @id @map("command_id") @db.VarChar(64)
+  junctionId  String              @map("junction_id") @db.VarChar(32)
+  type        OperatorCommandType
+  operatorId  String              @map("operator_id") @db.VarChar(64)
+  payloadHash String              @map("payload_hash") @db.Char(64)
+  /// Outcome or rejection as returned to the operator (replayed verbatim).
+  result      Json
+  receivedAt  DateTime            @map("received_at") @db.Timestamptz(3)
+
+  junction Junction @relation(fields: [junctionId], references: [id], onDelete: Restrict)
+
+  @@index([junctionId, receivedAt], map: "operator_commands_junction_received_idx")
+  @@map("operator_commands")
 }

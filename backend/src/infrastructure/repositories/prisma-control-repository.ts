@@ -4,6 +4,7 @@ import type {
   CommandStatus,
   ControlRepository,
   ControlTransaction,
+  StoredOperatorCommand,
 } from '../../application/ports/control-repository.js';
 import type { ControlEffect, DomainRecord } from '../../domain/control/control-effects.js';
 import {
@@ -16,7 +17,7 @@ import type { OperatingMode } from '../../domain/junction/junction.js';
 import type { WaitingVehicle } from '../../domain/scheduling/scheduler.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { translateDatabaseError } from '../database/database-errors.js';
-import { toJsonObject } from '../database/json.js';
+import { fromJsonObject, toJsonObject } from '../database/json.js';
 import type { PrismaClient } from '../database/prisma-client.js';
 
 type Tx = Prisma.TransactionClient;
@@ -97,6 +98,16 @@ class PrismaControlTransaction implements ControlTransaction {
           }
         : null,
       faultReason: row.faultReason,
+      emergencyAxis: row.emergencyAxis,
+      manualOverride:
+        row.manualAxis && row.manualExpiresAt && row.manualCommandId && row.manualOperatorId
+          ? {
+              axis: row.manualAxis,
+              expiresAt: row.manualExpiresAt.getTime(),
+              commandId: row.manualCommandId,
+              operatorId: row.manualOperatorId,
+            }
+          : null,
       revision: row.revision,
     };
   }
@@ -136,6 +147,11 @@ class PrismaControlTransaction implements ControlTransaction {
           goalSource: next.goal.source,
           goalSince: new Date(next.goal.since),
           possibleAspects: [...next.possibleAspects],
+          emergencyAxis: next.emergencyAxis,
+          manualAxis: next.manualOverride?.axis ?? null,
+          manualExpiresAt: next.manualOverride ? new Date(next.manualOverride.expiresAt) : null,
+          manualCommandId: next.manualOverride?.commandId ?? null,
+          manualOperatorId: next.manualOverride?.operatorId ?? null,
           revision: next.revision,
         },
       });
@@ -185,6 +201,27 @@ class PrismaControlTransaction implements ControlTransaction {
           ]
         : [],
     );
+  }
+
+  async findOperatorCommand(commandId: string): Promise<StoredOperatorCommand | null> {
+    const row = await this.tx.operatorCommand.findUnique({ where: { commandId } });
+    return row
+      ? {
+          commandId: row.commandId,
+          junctionId: row.junctionId,
+          type: row.type,
+          operatorId: row.operatorId,
+          payloadHash: row.payloadHash,
+          result: fromJsonObject(row.result),
+          receivedAt: row.receivedAt,
+        }
+      : null;
+  }
+
+  async insertOperatorCommand(command: StoredOperatorCommand): Promise<void> {
+    await this.tx.operatorCommand.create({
+      data: { ...command, result: toJsonObject(command.result) },
+    });
   }
 
   async findCommand(commandId: string): Promise<CommandRecord | null> {

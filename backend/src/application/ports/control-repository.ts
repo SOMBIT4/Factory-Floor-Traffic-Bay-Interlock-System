@@ -30,6 +30,19 @@ export interface CommandRecord {
   readonly dispatchedAt: Date | null;
 }
 
+export type OperatorCommandType = 'MANUAL_GREEN_REQUEST' | 'RETURN_TO_AUTOMATIC';
+
+/** A processed operator command, stored for idempotent replay (MAN-006). */
+export interface StoredOperatorCommand {
+  readonly commandId: string;
+  readonly junctionId: string;
+  readonly type: OperatorCommandType;
+  readonly operatorId: string;
+  readonly payloadHash: string;
+  readonly result: Readonly<Record<string, unknown>>;
+  readonly receivedAt: Date;
+}
+
 /** Who caused a transition: recorded as the audit actor. */
 export interface ChangeContext {
   readonly actor: string;
@@ -52,6 +65,8 @@ export interface ControlTransaction {
     at: Date,
   ): Promise<void>;
   findCommand(commandId: string): Promise<CommandRecord | null>;
+  findOperatorCommand(commandId: string): Promise<StoredOperatorCommand | null>;
+  insertOperatorCommand(command: StoredOperatorCommand): Promise<void>;
   /** ACTIVE vehicles of the junction (scheduler input, ED-011/ED-012). */
   loadWaitingVehicles(junctionId: string): Promise<WaitingVehicle[]>;
   /** Audit-only record (e.g. ignored late feedback); no state change. */

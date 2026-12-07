@@ -240,7 +240,8 @@ interleaving.
 *State machine and safety kernel implemented (pure domain, `backend/src/domain/`) and wired to
 the database, timers and the simulated controller (`POST /api/controller/ack`,
 `/api/controller/simulator/:id`). The deterministic scheduler is implemented and drives the
-signals from telemetry queues. Emergency preemption and manual override come next.* Details:
+signals from telemetry queues; emergency preemption and manual override are implemented.*
+Details:
 `docs/engineering-decisions.md`
 ED-001 to ED-014 and ED-040 to ED-046.
 
@@ -338,6 +339,26 @@ and rush-hour traffic:*
 Every decision is audited with its reason: `INITIAL_DEMAND`, `SCORE_ADVANTAGE`, `STARVATION`,
 `MAX_GREEN` or `CURRENT_AXIS_EMPTY`. The snapshot's `scheduling` block shows the live inputs.
 
+**Emergency and manual arbitration (implemented, ED-013, ED-014, ED-066 to ED-070).** Both are
+modes of the same state machine, and both only set the goal, so the kernel still enforces every
+yellow and all-red.
+
+| Situation | Behaviour |
+|---|---|
+| EMERGENCY vehicle waiting (telemetry) | Mode EMERGENCY. Goal = green for the axis of the **oldest** waiting emergency (FIFO). Minimum green is ignored (a 1 s-old green is cut short); clearance never is. A transition already under way is redirected, never interrupted. |
+| Last emergency cleared | A still-valid manual override resumes (MANUAL), otherwise AUTOMATIC |
+| Emergency while DEGRADED | Recorded (`EMERGENCY_DURING_FAULT`); no green. After the fault reset the emergency is served first. |
+| `MANUAL_GREEN_REQUEST` (`POST /api/junctions/:id/commands`) | Mode MANUAL, goal = that axis's green, expiry 10–900 s (default 120). The same axis again refreshes the expiry. 409 `EMERGENCY_ACTIVE`, `JUNCTION_DEGRADED` or `MANUAL_TRANSITION_IN_PROGRESS` (the other axis while a manual change is under way). |
+| Manual expiry | Back to AUTOMATIC. The expiry keeps running during an emergency. |
+| `RETURN_TO_AUTOMATIC` | MANUAL → AUTOMATIC; AUTOMATIC → no change; EMERGENCY → cancels the suspended override; DEGRADED → fault reset (409 `RECOVERY_PRECONDITIONS_NOT_MET` until the controller is ONLINE, ALL_RED is confirmed and nothing is pending) |
+| Fault while MANUAL | The override is cancelled; the operator re-requests it after the reset |
+
+Operator commands are idempotent by `command_id`: a repeat returns the stored outcome, 409s
+included, and a reused id with a different payload is 409 `COMMAND_ID_CONFLICT`. Every command
+is audited with actor `operator:<operator_id>`. The state machine also refuses, on its own, any
+goal that contradicts the emergency axis or the manual override, whoever asks. This defence in
+depth was added after a property test found the gap.
+
 ## 3. Crash Recovery Protocol
 
 *Planned design (approved); implementation in progress.* See ED-018. On restart: abandon
@@ -364,8 +385,9 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
   forever.
 - An arrival on a different approach while the vehicle is still active is rejected with 409
   `VEHICLE_STATE_CONFLICT`.
-- A queue change triggers a scheduler re-evaluation after commit. EMERGENCY vehicles are scored
-  as ordinary top-priority demand until emergency preemption (ED-013) is implemented.
+- A queue change triggers a re-evaluation after commit: emergency arbitration first, then the
+  scheduler. EMERGENCY vehicles are not scored; they preempt through EMERGENCY mode.
+- A fault cancels any manual override (ED-066); the operator re-requests it after the reset.
 
 ## 5. Implementation Status & Next Steps
 
@@ -385,7 +407,9 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Per-junction serial executor, one transaction per event, real parallel-request tests, `npm run telemetry:burst` | Done |
 | Audit history `GET /api/junctions/:id/history`: filters, time range, keyset pagination | Done |
 | Deterministic scheduling: scoring, starvation protection, min/max green, hysteresis; telemetry drives real signal changes | Done |
-| Emergency preemption, manual override / operator commands, crash recovery | Not started |
+| Emergency preemption (FIFO, bypasses min green, never clearance; flagged when DEGRADED) | Done |
+| Operator commands `POST /api/junctions/:id/commands`: manual green with expiry, return to automatic / fault reset; idempotent | Done |
+| Crash recovery (conservative restart) | Not started |
 | Operator console | Not started (initialization screen only) |
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

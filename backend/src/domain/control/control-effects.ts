@@ -16,6 +16,13 @@ export const DOMAIN_RECORD_TYPES = [
   'CONTROLLER_STATUS_CHANGED',
   'FAULT_CLEARED',
   'FAULT_RESET_REJECTED',
+  'EMERGENCY_DETECTED',
+  'EMERGENCY_CLEARED',
+  'EMERGENCY_DURING_FAULT',
+  'MANUAL_OVERRIDE_STARTED',
+  'MANUAL_OVERRIDE_REFRESHED',
+  'MANUAL_OVERRIDE_ENDED',
+  'MANUAL_OVERRIDE_REJECTED',
 ] as const;
 export type DomainRecordType = (typeof DOMAIN_RECORD_TYPES)[number];
 
@@ -35,7 +42,7 @@ export type ControlEffect =
   | {
       readonly type: 'SCHEDULE_WAKEUP';
       readonly at: Instant;
-      readonly reason: 'CLEARANCE' | 'ACK_DEADLINE' | 'SCHEDULE';
+      readonly reason: 'CLEARANCE' | 'ACK_DEADLINE' | 'SCHEDULE' | 'MANUAL_EXPIRY';
     }
   /** Append to the audit log. */
   | { readonly type: 'RECORD'; readonly record: DomainRecord };

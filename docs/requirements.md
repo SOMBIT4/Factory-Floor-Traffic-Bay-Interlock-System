@@ -34,7 +34,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | SAF-007 | Clearance holds start at confirmed execution | MI | `actual_since` = ACK receipt (ED-004) | U, P; I: `tests/integration/controller.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SAF-008 | Validate controller-reported states | MI | `reported_signals` classified; CONFLICT / INVALID / mismatch are faults | U; I: `tests/integration/controller.test.ts` (MISREPORT, conflicting report) | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SAF-009 | No new GREEN while actual unknown / degraded | MI | Kernel preconditions (ED-041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED — domain level |
-| SAF-010 | Emergency/manual/retries/concurrency never bypass clearance | PDF, MI | Single kernel path: every command is a planner step authorized by `authorize()`; sources only set goals (ED-042) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3, 7 | IN_PROGRESS — single path in place; emergency/manual sources Phase 7 |
+| SAF-010 | Emergency/manual/retries/concurrency never bypass clearance | PDF, MI | Single kernel path; sources only set goals; reducer refuses goals contradicting the arbitration target (ED-068) | U: `tests/unit/domain/arbitration.test.ts`; P: `tests/property/safety-invariants.property.test.ts`; I: `tests/integration/arbitration.test.ts` | 3, 7 | AUTOMATED_TEST_VERIFIED |
 
 ## Telemetry (TEL)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -42,7 +42,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | TEL-001 | `POST /api/telemetry/events` | PDF | `telemetry.routes.ts` → IngestTelemetryEvent (executor + one transaction) | I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-002 | VEHICLE_ARRIVED / VEHICLE_CLEARED | PDF | Zod enum + domain rules (`vehicle-presence.ts`) | U, I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-003 | event_id, vehicle_id, vehicle_type, sequence_no, timestamp | PDF | `TelemetryEventRequestSchema` (ED-008, ED-053) | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
-| TEL-004 | Priority EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE | PDF | Priority order + scheduling points (TRUCK 30, FORKLIFT 20, EMPLOYEE_VEHICLE 10); EMERGENCY scored 30 until preemption (ED-061) | U; I | 4, 6, 7 | IN_PROGRESS — scoring done; emergency preemption Phase 7 |
+| TEL-004 | Priority EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE | PDF | EMERGENCY preempts (ED-013); TRUCK 30 / FORKLIFT 20 / EMPLOYEE_VEHICLE 10 scheduling points | U; I | 4, 6, 7 | AUTOMATED_TEST_VERIFIED |
 | TEL-005 | Reject malformed payloads | PDF | 400 VALIDATION_ERROR (incl. AGV, future timestamp > 60 s, unknown fields); nothing stored | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-006 | Persistent dedup by event_id | PDF, MI | `telemetry_events` PK + payload hash; replay of stored outcome (ED-009, ED-049) | U; I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | TEL-007 | Out-of-order sequence_no handled safely | PDF | Per (junction, vehicle) last sequence; IGNORED_STALE; tombstones (ED-010) | U; P: `tests/property/vehicle-presence.property.test.ts`; I: `tests/integration/telemetry.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
@@ -66,17 +66,17 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Emergency and manual (EMG / MAN)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| EMG-001 | Emergency triggers safe transition to its direction | PDF | ED-013 | U, I, E | 7 | NOT_STARTED |
-| EMG-002 | Policy: emergency during MANUAL | PDF | ED-013 | U, I | 7 | NOT_STARTED |
-| EMG-003 | Multiple / conflicting emergencies | MI, ENG | FIFO by oldest emergency | U | 7 | NOT_STARTED |
-| EMG-004 | Return to correct mode afterwards | ENG | ED-013 | U, I | 7 | NOT_STARTED |
-| EMG-005 | Emergency never overrides a fault | MI | ED-013 | U, I | 7 | NOT_STARTED |
-| MAN-001 | `POST /api/junctions/:id/commands` | PDF | Route → SubmitOperatorCommand | I | 7 | NOT_STARTED |
-| MAN-002 | MANUAL_GREEN_REQUEST | PDF | ED-014 | U, I | 7 | NOT_STARTED |
-| MAN-003 | RETURN_TO_AUTOMATIC | PDF | ED-014 | U, I | 7 | NOT_STARTED |
-| MAN-004 | Conflicting operator command policy | PDF | ED-014 | U, C | 7 | NOT_STARTED |
-| MAN-005 | Manual override expiration policy | PDF | Persisted expiry + tick | U, R | 7 | NOT_STARTED |
-| MAN-006 | Command idempotency by command_id | ENG | operator_commands table | I | 7 | NOT_STARTED |
+| EMG-001 | Emergency triggers safe transition to its direction | PDF | EMERGENCY_UPDATE → goal = emergency axis green; kernel clearance (ED-013, ED-067) | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts`; P: `tests/property/safety-invariants.property.test.ts`; live run | 7 | AUTOMATED_TEST_VERIFIED |
+| EMG-002 | Policy: emergency during MANUAL | PDF | Manual suspended (expiry keeps running), resumes after the emergency if not expired | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| EMG-003 | Multiple / conflicting emergencies | MI, ENG | FIFO by oldest arrival (`oldestEmergency`) | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| EMG-004 | Return to correct mode afterwards | ENG | MANUAL if override valid, else AUTOMATIC | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| EMG-005 | Emergency never overrides a fault | MI | DEGRADED: recorded only; served after fault reset | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts`; P: `tests/property/safety-invariants.property.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| MAN-001 | `POST /api/junctions/:id/commands` | PDF | `command.routes.ts` → `JunctionControlService.submitOperatorCommand` | I: `tests/integration/arbitration.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| MAN-002 | MANUAL_GREEN_REQUEST | PDF | ED-014 (duration 10–900 s, refresh, 409 codes) | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| MAN-003 | RETURN_TO_AUTOMATIC | PDF | ED-014 / ED-016 (incl. fault reset) | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| MAN-004 | Conflicting operator command policy | PDF | MANUAL_TRANSITION_IN_PROGRESS, EMERGENCY_ACTIVE, JUNCTION_DEGRADED | U: `tests/unit/domain/arbitration.test.ts`; C: `tests/concurrency/operator-commands.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
+| MAN-005 | Manual override expiration policy | PDF | Persisted `manual_expires_at`; checked on every event; timer wake-up | U: `tests/unit/domain/arbitration.test.ts`; I: `tests/integration/arbitration.test.ts`; live run | 7 | AUTOMATED_TEST_VERIFIED |
+| MAN-006 | Command idempotency by command_id | ENG | `operator_commands` (append-only, payload hash, stored result) | I: `tests/integration/arbitration.test.ts`; C: `tests/concurrency/operator-commands.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
 
 ## Concurrency (CON)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -84,7 +84,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | CON-001 | Events ms apart never corrupt state | PDF | Executor + transaction + conditional update + derived queues (ED-017, ED-051) | C: `tests/concurrency/telemetry-ingestion.test.ts`; mutation check | 4 | AUTOMATED_TEST_VERIFIED — for telemetry; controller/timers Phase 5 |
 | CON-002 | Strategy documented | PDF | README §1 | doc | 4 | IMPLEMENTED |
 | CON-003 | Junctions process independently | MI | Executor keyed by junction | U: `tests/unit/infrastructure/junction-executor.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
-| CON-004 | Telemetry, commands, acks, timers share protection | MI | `JunctionExecutor.run()` for telemetry, controller feedback, timer ticks, simulator | C: `tests/concurrency/controller-feedback.test.ts`; mutation check | 4–7 | IN_PROGRESS — all but operator commands (Phase 7) |
+| CON-004 | Telemetry, commands, acks, timers share protection | MI | `JunctionExecutor.run()` for telemetry, operator commands, controller feedback, timer ticks, simulator | C | 4–7 | AUTOMATED_TEST_VERIFIED |
 | CON-005 | No lost commands between commit and dispatch | MI | `controller_commands` as transactional outbox + periodic sweep (ED-056) | I: `tests/integration/controller.test.ts` (dispatch failure re-sent) | 5 | AUTOMATED_TEST_VERIFIED |
 | CON-006 | Single-instance scope documented | MI | README §1 (ED-052) | doc | 4 | IMPLEMENTED |
 | CON-007 | Real parallel HTTP tests | MI | Listening server + `fetch` + Promise.all | C: `tests/concurrency/telemetry-ingestion.test.ts`; `tests/concurrency/junction-creation.test.ts`; `npm run telemetry:burst` | 4–9 | IN_PROGRESS — telemetry and junction creation covered |
@@ -100,7 +100,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | CTL-006 | Correlate by command_id + junction_id | MI | 404 UNKNOWN_COMMAND, 409 COMMAND_JUNCTION_MISMATCH | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 | CTL-007 | Ack timeout → DEGRADED | PDF | Persisted deadline (3 s) + timer + sweep | I: `tests/integration/controller.test.ts`; C: `tests/concurrency/controller-feedback.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 | CTL-008 | Duplicate/stale/late/unknown/wrong-junction acks | MI | DUPLICATE / IGNORED_STALE / IGNORED_LATE (audited) / 404 / 409 (ED-059) | I: `tests/integration/controller.test.ts`; C: `tests/concurrency/controller-feedback.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
-| CTL-009 | Reconnect and reconciliation | MI | ONLINE resumes the descent; DEGRADED kept until operator reset (ED-016) | I: `tests/integration/controller.test.ts` | 5, 7 | IN_PROGRESS — reconnect done; operator reset endpoint Phase 7 |
+| CTL-009 | Reconnect and reconciliation | MI | ONLINE resumes the descent; DEGRADED left only by operator RETURN_TO_AUTOMATIC (ED-016) | I | 5, 7 | AUTOMATED_TEST_VERIFIED |
 | CTL-010 | Auto-ACK mode + failure controls | MI | Simulator AUTO_ACK / MANUAL_ACK, online switch, next_response NACK / NO_RESPONSE / MISREPORT | U; I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 
 ## Junctions, audit, recovery (JUN / AUD / REC)
@@ -118,7 +118,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | AUD-006 | Records explain why | MI | Telemetry audit details; every state-machine record (COMMAND_*, FAULT_DETECTED, MODE_CHANGED, GOAL_*, FEEDBACK_IGNORED) persisted with details | U; I | 3–8 | IN_PROGRESS — operator commands Phase 7 |
 | REC-001 | Persist mode, queues, audit | PDF | Tables + columns; queues derived from persisted vehicle presence | R | 2–8 | IN_PROGRESS — mode, desired/actual, vehicle presence (queues), audit persisted; restart drill Phase 8 |
 | REC-002 | README: mid-transition crash design | PDF | README §3 | doc | 8 | NOT_STARTED |
-| REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states (goal, desired, actual, since, possible aspects, revision), controller_commands (pending, deadlines), telemetry dedup | I | 3–8 | IN_PROGRESS — all but manual expiry (Phase 7) |
+| REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states (goal, desired, actual, possible, emergency, manual override + expiry), controller_commands, telemetry and operator-command dedup | I | 3–8 | IMPLEMENTED — restart drill Phase 8 |
 | REC-004 | Startup recovery (conservative descent) | MI, ENG | ED-018 | U, R | 8 | NOT_STARTED |
 | REC-005 | Docker restart verified | MI | Restart drill | M, D | 8–9 | NOT_STARTED |
 
@@ -130,7 +130,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | API-003 | `POST /api/junctions` | PDF | `junction.routes.ts`; 201 + Location; 400/409/413/415/503 | I, C | 2 | AUTOMATED_TEST_VERIFIED |
 | API-004 | `GET /api/junctions/:id` | MI | `junction.routes.ts`; 400 malformed id, 404 unknown | I | 2 | AUTOMATED_TEST_VERIFIED |
 | API-005 | `POST /api/telemetry/events` | PDF | – | I: `tests/integration/telemetry.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
-| API-006 | `POST /api/junctions/:id/commands` | PDF | – | I | 7 | NOT_STARTED |
+| API-006 | `POST /api/junctions/:id/commands` | PDF | – | I: `tests/integration/arbitration.test.ts` | 7 | AUTOMATED_TEST_VERIFIED |
 | API-007 | `POST /api/controller/ack` | PDF | – | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 | API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | AUTOMATED_TEST_VERIFIED |
 | API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | `@asteasolutions/zod-to-openapi` (OpenAPI 3.1) from the validation schemas (ED-035) | I: `tests/integration/openapi.test.ts`; M | 2 | AUTOMATED_TEST_VERIFIED — Swagger UI "Try it out" also checked in a browser |

@@ -170,7 +170,8 @@ function simulate(arrivals: readonly Arrival[], horizon: number): Outcome {
 const arrival: fc.Arbitrary<Arrival> = fc.record({
   at: fc.integer({ min: 0, max: 300_000 }),
   direction: fc.constantFrom(...DIRECTIONS),
-  type: fc.constantFrom(...VEHICLE_TYPES),
+  // Emergency vehicles are served by EMERGENCY mode (ED-013), not by the scheduler.
+  type: fc.constantFrom(...VEHICLE_TYPES.filter((type) => type !== 'EMERGENCY')),
 });
 /**
  * Rush hour: trucks arrive on one axis every 700 ms for 90 s while a single low-priority

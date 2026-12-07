@@ -721,3 +721,75 @@ necessary assumption.
 - Two existing tests were adjusted, with no product change: the seed test no longer asserts
   JUNCTION_A's actual aspect (any server started on the test database confirms ALL_RED), and
   the scheduling burst test has a 60 s budget.
+
+---
+
+## L. Phase 7 implementation decisions (emergency and manual arbitration)
+
+### ED-066 A fault cancels manual control
+- Entering DEGRADED clears any manual override (`MANUAL_OVERRIDE_ENDED`, reason FAULT). After the
+  fault reset the junction returns to AUTOMATIC (or EMERGENCY if an emergency is waiting). The
+  operator must deliberately re-request manual control. This case was not covered by
+  ED-013/014/016; resuming manual control straight after a fault was judged less safe.
+
+### ED-067 Arbitration as state-machine events
+- New state: `emergencyAxis` and `manualOverride {axis, expiresAt, commandId, operatorId}`.
+- New events:
+  - `EMERGENCY_UPDATE`: from the application, whenever the oldest waiting emergency's axis
+    changes;
+  - `MANUAL_GREEN_REQUESTED`;
+  - `RETURN_TO_AUTOMATIC_REQUESTED`.
+- Manual expiry is checked at the start of every event. A `MANUAL_EXPIRY` wake-up guarantees
+  an event at the deadline.
+- On every input, inside the same transaction, the control service runs: the event, then
+  emergency arbitration (FIFO by arrival, `oldestEmergency`), then the scheduler (AUTOMATIC
+  only). Each step is saved revision-checked, with its own audit actor (`arbitration`,
+  `scheduler`, `operator:<id>`).
+- EMERGENCY vehicles are no longer scored by the scheduler.
+- **Requirements:** EMG-001..005, MAN-002, MAN-003, MAN-005.
+
+### ED-068 The reducer refuses goals that contradict arbitration (found by property testing)
+- In EMERGENCY mode a `GOAL_REQUESTED` is accepted only for the emergency axis's green; in
+  MANUAL mode only for the override's green. Anything else is refused (`EMERGENCY_ACTIVE` /
+  `MANUAL_OVERRIDE_ACTIVE`), whatever source it claims.
+- The extended safety property found two counterexamples. A scheduler goal, and then an
+  "EMERGENCY"-sourced goal for the wrong axis, could command a green for the non-emergency axis
+  during EMERGENCY. Neither path is reachable through the application, because callers already
+  respect the modes. The domain now enforces it as well. The property passes at 5,000 runs.
+- **Requirements:** SAF-010.
+
+### ED-069 Operator commands
+- `POST /api/junctions/:id/commands`, a discriminated union on `type`:
+  - `MANUAL_GREEN_REQUEST {command_id, direction, duration_seconds 10–900 = 120, operator_id,
+    reason?}`
+  - `RETURN_TO_AUTOMATIC {command_id, operator_id, reason?}`
+- Accepted → **202** `{outcome, mode, goal, manual_expires_at, duplicate}`. Rejected → **409**
+  with the policy code.
+- New `operator_commands` table (append-only), holding the payload hash and the stored result.
+  It is processed inside the junction executor and the same transaction as the state change, so
+  a repeat replays exactly (409s included), and a reused id with another payload gives 409
+  `COMMAND_ID_CONFLICT`.
+- **Requirements:** MAN-001, MAN-004, MAN-006, API-006.
+
+### ED-070 Schema and verification (migration `20261207024357_arbitration`)
+- `junction_states` gains `emergency_axis` and `manual_*`. CHECKs:
+  - a manual override is all-or-nothing;
+  - MANUAL mode requires an override;
+  - EMERGENCY mode requires an emergency axis.
+- `operator_commands` is append-only via the shared trigger function. Prisma drift is empty.
+- **Tests:**
+  - unit 18;
+  - integration 10;
+  - concurrency 2 (10 conflicting manual requests → exactly 1 applied; 10 copies of one
+    command_id → applied once);
+  - the safety property extended with emergency, manual and return-to-automatic events, with
+    new invariants (mode consistency, no green for the non-emergency axis, no green in DEGRADED)
+    and a vacuity guard that the new modes and rejections are reached.
+- **Mutation check:** removing the DEGRADED guard on emergencies → 9 tests fail; removing the
+  emergency goal guard → 9 fail. Both reverted.
+- **Live run** (real timers, test database): a 1 s-old NS green was preempted by an EAST
+  ambulance (NS_YELLOW at once, EW_GREEN after 5 s + 2 s). Clearing it returned AUTOMATIC. A 10 s
+  manual NS green held, then expired back to AUTOMATIC. Zero errors.
+- **Test fix:** the integration test first generated command ids from a counter that restarted
+  every run. Ids are global and permanent, so reruns collided (`COMMAND_ID_CONFLICT`, correct
+  behaviour). The ids are now unique per run.
