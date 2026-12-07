@@ -8,6 +8,8 @@ import { CreateJunctionDialog } from '@/components/console/create-junction-dialo
 import { ErrorBanner } from '@/components/console/error-banner';
 import { HealthIndicator } from '@/components/console/health-indicator';
 import { JunctionSwitcher } from '@/components/console/junction-switcher';
+import { JunctionTabs, type JunctionView } from '@/components/console/junction-tabs';
+import { JunctionHistoryView } from '@/components/history/junction-history-view';
 import { JunctionLiveView } from '@/components/junction/junction-live-view';
 import { Alert, Card, CardContent, Skeleton } from '@/components/ui/primitives';
 import { useJunctions } from '@/lib/api/hooks';
@@ -18,7 +20,13 @@ import { JUNCTION_ID_PATTERN } from '@/lib/api/schemas';
  * Without `selectedId` (the `/` route) it forwards to the first junction, or invites the
  * operator to create one.
  */
-export function ConsoleShell({ selectedId }: { selectedId?: string }) {
+export function ConsoleShell({
+  selectedId,
+  view = 'live',
+}: {
+  selectedId?: string;
+  view?: JunctionView;
+}) {
   const router = useRouter();
   const junctions = useJunctions();
   const list = junctions.data;
@@ -34,7 +42,14 @@ export function ConsoleShell({ selectedId }: { selectedId?: string }) {
   if (selectedId !== undefined) {
     // The live view loads the junction itself (and reports "not found"), independent of the list.
     main = JUNCTION_ID_PATTERN.test(selectedId) ? (
-      <JunctionLiveView key={selectedId} junctionId={selectedId} />
+      <>
+        <JunctionTabs junctionId={selectedId} view={view} />
+        {view === 'history' ? (
+          <JunctionHistoryView key={selectedId} junctionId={selectedId} />
+        ) : (
+          <JunctionLiveView key={selectedId} junctionId={selectedId} />
+        )}
+      </>
     ) : (
       <Alert tone="warn">
         <div>

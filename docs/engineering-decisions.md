@@ -1143,3 +1143,45 @@ necessary assumption.
   processed first and then suspended. The other order is covered by unit tests. One run showed
   the "redirected, never interrupted" rule: EW_GREEN → EW_YELLOW → ALL_RED → EW_GREEN.
 - **Requirements:** UI-011, CON-001, SAF-010.
+
+## R. Phase 13 implementation decisions (filterable audit history)
+
+### ED-093 Audit history as a tab with server-side filtering
+- **Route and tabs:** `/junctions/[junctionId]/history`, with **Live view | Audit history** tabs
+  (Motion underline). The junction switcher keeps the current tab.
+- **Filters run on the server,** using the backend's indexed query parameters (`event_type`,
+  `direction`, `mode`, `from`/`to`) and its keyset cursor (50 per page). Client-side filtering
+  would have meant downloading the whole log.
+- **Filters live in the URL** (`?type=…&direction=…&mode=…&from=…&to=…`) and are read with
+  `useSearchParams` inside the route's Suspense boundary. A reload or a shared link keeps them;
+  invalid values are ignored.
+- **Updates:** the first page refreshes every 3 s (the loaded pages are refetched), with a
+  switch to pause while reading. New rows fade in with a brief highlight.
+- **Requirements:** UI-012, AUD-001, AUD-002, AUD-005.
+
+### ED-094 Readable entries
+- `src/lib/audit-events.ts` lists the 25 types the backend records, grouped into Traffic,
+  Signals, Modes, Faults & controller, and System, with labels and category colours.
+- `summarize()` turns each entry's recorded details into one line in operator words: scores for
+  scheduler decisions, fault reasons, vehicle waits, refusals with their code, unmet reset
+  preconditions. An unknown type falls back to its readable name.
+- Every row expands to show the full details JSON, the entry id, the recorded time and the
+  request id.
+- "N s ago" uses the backend clock estimated from the cached snapshot.
+- **Contract guard:** a test scans the backend source and fails if the console names an event
+  type the backend never records. A self-check proves the scan reads the backend.
+- **Requirements:** UI-012, AUD-006.
+
+### ED-095 Verification
+- **Unit (14 new):** query building with the cursor; URL round-trip with invalid values
+  ignored; 7 summaries including the fallback; row expansion; URL filters reaching the request;
+  **Load older** with the cursor; filter changes written to the URL; the filtered-empty state
+  with clear. Plus the history contract and the backend-type check.
+- **Live (dev stack, `UI_TEST_E`, read-only):**
+  - the type filter (10 faults: NACK, offline, misreport, ACK timeouts);
+  - combined filters loaded from the URL (5 East + Emergency rows);
+  - row expansion;
+  - clear, and paging 50 → 100 → 150 → 187 to "Beginning of the history reached";
+  - all counts **equal the database** (187 / 10 / 5);
+  - switching junction keeps the tab.
+- **Requirements:** UI-012.

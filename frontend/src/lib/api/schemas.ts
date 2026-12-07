@@ -313,3 +313,36 @@ export interface SimulatorUpdate {
   online?: boolean;
   next_response?: SimulatorResponse | null;
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Audit history (GET /api/junctions/:id/history): newest first, keyset pagination.
+ * ------------------------------------------------------------------------------------------- */
+
+export const HistoryEntrySchema = z.object({
+  id: z.string(),
+  /** Open set: a type added to the backend later is still shown (with its raw name). */
+  event_type: z.string(),
+  actor: z.string(),
+  direction: z.enum(DIRECTIONS).nullable(),
+  mode: z.enum(OPERATING_MODES).nullable(),
+  details: z.record(z.string(), z.unknown()),
+  request_id: z.string().nullable(),
+  occurred_at: IsoTimestamp,
+});
+export type HistoryEntry = z.infer<typeof HistoryEntrySchema>;
+
+export const HistoryResponseSchema = z.object({
+  junction_id: z.string(),
+  entries: z.array(HistoryEntrySchema),
+  next_cursor: z.string().nullable(),
+});
+export type HistoryResponse = z.infer<typeof HistoryResponseSchema>;
+
+/** Server-side filters (all optional). Times are ISO instants: from inclusive, to exclusive. */
+export interface HistoryFilters {
+  event_type?: string;
+  direction?: Direction;
+  mode?: OperatingMode;
+  from?: string;
+  to?: string;
+}

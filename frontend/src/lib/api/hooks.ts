@@ -1,16 +1,17 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { isApiError } from './client';
 import {
   createJunction,
   getHealth,
+  getHistory,
   getJunctionSnapshot,
   getSimulator,
   listJunctions,
 } from './endpoints';
-import type { CreateJunctionRequest } from './schemas';
+import type { CreateJunctionRequest, HistoryFilters } from './schemas';
 
 /** Background polling interval for the health light and the junction list. */
 export const LIST_POLL_MS = 5_000;
@@ -23,6 +24,8 @@ export const queryKeys = {
   junctions: ['junctions'] as const,
   snapshot: (junctionId: string) => ['junction', junctionId] as const,
   simulator: (junctionId: string) => ['simulator', junctionId] as const,
+  history: (junctionId: string, filters: HistoryFilters) =>
+    ['history', junctionId, filters] as const,
 };
 
 /** Retry once, and only when the backend did not answer (never on a 4xx/contract error). */
@@ -78,6 +81,20 @@ export function useSimulator(junctionId: string) {
     queryKey: queryKeys.simulator(junctionId),
     queryFn: ({ signal }) => getSimulator(junctionId, signal),
     refetchInterval: 2_000,
+    retry: retryUnreachableOnce,
+  });
+}
+
+export const HISTORY_POLL_MS = 3_000;
+
+/** Audit history, newest first; older pages via the backend's keyset cursor. */
+export function useHistory(junctionId: string, filters: HistoryFilters, autoRefresh: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.history(junctionId, filters),
+    queryFn: ({ pageParam, signal }) => getHistory(junctionId, filters, pageParam, signal),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    refetchInterval: autoRefresh ? HISTORY_POLL_MS : false,
     retry: retryUnreachableOnce,
   });
 }
