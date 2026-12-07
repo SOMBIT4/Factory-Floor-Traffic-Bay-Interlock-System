@@ -116,7 +116,7 @@ before `dev`, `build`, `typecheck`, `lint` and `test` (`npm run prisma:generate`
 | `npm run typecheck` | ✓ | ✓ (runs `next typegen` first) |
 | `npm run lint` | ✓ | ✓ |
 | `npm run format:check` | ✓ | ✓ |
-| `npm test` | ✓ all tests (needs the test database) | – (later) |
+| `npm test` | ✓ all tests (needs the test database) | ✓ unit tests (jsdom, no backend needed) |
 | `npm run test:unit` | ✓ no database needed | – |
 | `npm run test:integration` | ✓ real PostgreSQL | – |
 | `npm run test:coverage` | ✓ all tests with V8 coverage; fails below 85 % lines overall or 95 % in `src/domain` (HTML report in `coverage/`) | – |
@@ -253,6 +253,21 @@ interleaving.
   `IGNORED_STALE`.
 - A clearance that arrives before its arrival leaves a marker, so the late arrival is ignored
   and the queue never shows a phantom vehicle.
+
+**Operator console (`frontend/`).** The console only submits intents through the same public API
+and never decides anything itself; every safety rule stays in the backend.
+- **Talks to the backend directly.** The browser calls `NEXT_PUBLIC_API_BASE_URL` (CORS allows
+  the console's origin). One `apiFetch` validates every response with Zod schemas that mirror
+  the exported OpenAPI document. A unit test compares that mirror with `docs/api/openapi.json`,
+  so a backend change cannot silently break a screen.
+- **Live data by polling** (TanStack Query): health and the junction list every 5 s. Polling
+  pauses while the tab is hidden.
+- **Honest under failure.** If the backend is unreachable, a banner says so and retries
+  automatically. The last known values stay visible but are marked "out of date" and faded, so a
+  stale "Online / In sync" is never mistaken for the current state. Errors show the backend's
+  code and request id for log correlation.
+- **The selected junction is in the URL** (`/junctions/<id>`), so a reload or a shared link
+  keeps it.
 
 ## 2. Scheduling & State Machine
 
@@ -491,7 +506,8 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Operator commands `POST /api/junctions/:id/commands`: manual green with expiry, return to automatic / fault reset; idempotent | Done |
 | Crash recovery: recovery before serving traffic, abandon unconfirmed, conservative descent with fresh holds, resume persisted mode | Done |
 | Backend hardening: coverage gate, API contract guards, documented error codes, dead-code removal, clean first-install check, load and restart-under-load checks | Done |
-| Operator console | Not started (initialization screen only) |
+| Operator console foundation: typed API client (responses validated against the documented contract), junction switcher with the selection in the URL, create-junction form with server errors on the fields, backend health light, outage banner, stale data marked out of date | Done |
+| Operator console: live intersection view, controls and stress test, audit view | Not started |
 
 **Backend quality gate (hardening phase).**
 - Clean `npm ci` (0 audit findings), then type-check, lint, format check and build all pass.
@@ -518,9 +534,10 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 - **Simulator settings are not persisted.** They return to AUTO_ACK after a restart (ED-073).
 
 **Next steps.**
-- Operator console (Next.js): intersection view with desired vs actual signals, queues, mode
-  and controller status, live polling, controls for telemetry, emergencies, manual override and
-  controller faults, a concurrent stress-test button, and a filtered audit view.
+- Operator console (Next.js), on top of the finished shell: intersection view with desired vs
+  actual signals, queues, mode and controller status, live polling, controls for telemetry,
+  emergencies, manual override and controller faults, a concurrent stress-test button, and a
+  filtered audit view.
 - Final OpenAPI export and submission checklist.
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

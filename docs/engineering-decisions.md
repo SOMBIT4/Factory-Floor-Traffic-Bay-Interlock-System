@@ -941,3 +941,77 @@ necessary assumption.
   unknown state.
 - Simulator settings reset on restart (ED-073).
 - Each is listed in README §5 with its reason.
+
+## O. Phase 10 implementation decisions (operator console foundation)
+
+### ED-080 Frontend dependencies
+- **Added (pinned exactly):** `@tanstack/react-query` 5.108.6, `react-hook-form` 7.93.0,
+  `@hookform/resolvers` 7.0.12, `zod` 4.6.7 (same as the backend), `lucide-react` 1.88.0,
+  `radix-ui` 1.8.3, `class-variance-authority` 0.7.1, `clsx` 2.1.1, `tailwind-merge` 3.7.3.
+- **Added for tests:** `vitest` 5.1.2 (same as the backend), `@testing-library/react` 16.3.3,
+  `@testing-library/dom` 10.4.2, `jsdom` 31.0.1 and `@vitejs/plugin-react` 6.3.1.
+- No peer conflicts with React 19.3, so no `--force` or `--legacy-peer-deps`. `npm audit`: 0.
+- `motion` (Framer Motion) is deferred to Phase 11, where the signal animation needs it.
+- **Requirements:** INF-008, UI-001.
+
+### ED-081 shadcn/ui components written by hand, not by the CLI
+- **What happened:** `shadcn` 4.24.1 `init` was tried first, as planned. Its current default
+  style:
+  - uses Base UI (`@base-ui/react`) instead of Radix;
+  - adds `shadcn`, `tw-animate-css` and its `cn` helper package with `^` ranges;
+  - downloads the Geist font from Google at build time.
+  
+  That breaks exact pinning and the offline Docker build, which deliberately uses a system font
+  stack (see `globals.css`).
+- **Decision:** the CLI changes were removed by hand. The few components needed (Button, Card,
+  Badge, Input, Label, Alert, Skeleton, Dialog) are written in shadcn/ui style: Radix
+  primitives, `cva` variants, and `cn` = `clsx` + `tailwind-merge`. They live in
+  `src/components/ui/`.
+- **Consequence:** same look and API as shadcn/ui; no runtime dependency on the CLI.
+- **Requirements:** UI-001, INF-008.
+
+### ED-082 Browser calls the backend; responses are validated
+- The browser calls `NEXT_PUBLIC_API_BASE_URL` directly; there are no Next.js proxy routes.
+  Backend CORS already allows the console origin.
+- `apiFetch` (`src/lib/api/client.ts`) is the only network path, with a 10 s timeout and
+  `cache: 'no-store'`. Every failure becomes a typed `ApiError` of one of three kinds:
+  - `http`: the backend's envelope, with code, message, details and request id;
+  - `unreachable`: no answer at all (network, CORS or timeout);
+  - `contract`: an answer that doesn't match the documented schema.
+- Response schemas are hand-written Zod mirrors of `docs/api/openapi.json`. A generator was
+  not used, to keep one Zod version and no extra tool. `tests/contract.test.ts` checks the
+  mirror's fields, enums, timing limits and relied-on error codes against the exported
+  document.
+- Error codes are kept as strings in the console, so a code added later is still shown with its
+  message.
+- **Requirements:** UI-001, UI-015, API-011.
+
+### ED-083 Stale data is marked, never presented as current
+- **Problem found in live testing:** during a backend outage, the card kept showing the last
+  "Online / In sync" values as if they were current.
+- **Decision:** when the latest refresh failed, the card keeps the last known values but fades
+  them and shows "Out of date — last received HH:MM:SS". The outage banner explains why. The
+  card always shows when data was last received.
+- **Reason:** in a safety console, a stale "all good" is more dangerous than no data.
+- **Test:** `tests/junction-overview.test.tsx`, plus a live outage check
+  (`docker compose stop backend` / `start`).
+- **Requirements:** UI-015.
+
+### ED-084 Routing, polling and forms
+- **Routing:** `/` forwards to the first junction, or offers to create one.
+  `/junctions/[junctionId]` keeps the selection in the URL. Because Cache Components is
+  enabled, the params are read inside `<Suspense>`. The fallback is a static skeleton without
+  data hooks, so it can never redirect. Malformed or unknown ids show "not found".
+- **Polling:** health and the junction list every 5 s. Polling pauses while the tab is hidden,
+  and does not refetch on window focus. A query retries once, and only when the backend was
+  unreachable.
+- **Create form:**
+  - React Hook Form + Zod with the backend's rules: id pattern, name length, timing ranges
+    including the 5 s yellow and 2 s all-red safety minimums, and max green ≥ min green.
+  - Timings are entered in whole seconds and sent as milliseconds.
+  - Server errors: `JUNCTION_ALREADY_EXISTS` is shown on the id field; validation details are
+    mapped onto their fields; anything else appears as a banner.
+  - The backend remains the authority.
+- **Accessibility:** every status is text plus colour, the switcher is a native select, form
+  errors are linked with `aria-describedby`, and the dialog is a Radix focus-trapped dialog.
+- **Requirements:** UI-013, UI-014, UI-015, UI-016.

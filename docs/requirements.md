@@ -160,7 +160,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Frontend (UI)
 | ID | Requirement | Src | Phase | Status |
 |---|---|---|---|---|
-| UI-001 | Operator console (Next.js) | PDF | 10 | NOT_STARTED — Phase 1 created only the initialization screen |
+| UI-001 | Operator console (Next.js) | PDF | 10 | AUTOMATED_TEST_VERIFIED — console shell (Next.js 16, TanStack Query, shadcn/ui-style components) with typed API client; frontend unit tests; checked live in a browser against the backend (ED-080..084) |
 | UI-002 | Intersection view: desired vs actual signals | PDF | 11 | NOT_STARTED |
 | UI-003 | Queue counts | PDF | 11 | NOT_STARTED |
 | UI-004 | Active mode (AUTOMATIC/MANUAL/EMERGENCY/DEGRADED) | PDF | 11 | NOT_STARTED |
@@ -172,7 +172,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | UI-010 | Controller ACK/NACK/OFFLINE controls | PDF | 12 | NOT_STARTED |
 | UI-011 | Concurrent Stress Test (4–5 real parallel requests) | PDF | 12 | NOT_STARTED |
 | UI-012 | Audit view filtered by type/direction/mode | PDF | 13 | NOT_STARTED |
-| UI-013 | Switch junctions | PDF | 11 | NOT_STARTED |
-| UI-014 | Create junction via form | PDF | 11 | NOT_STARTED |
-| UI-015 | Loading, disabled states, error banners | PDF | 11–13 | NOT_STARTED |
-| UI-016 | Clean, responsive | PDF | 11–13 | NOT_STARTED |
+| UI-013 | Switch junctions | PDF | 10 | AUTOMATED_TEST_VERIFIED — header switcher; selection in the URL (`/junctions/[id]`), survives reload; unknown or invalid id shows "not found" (`tests/junction-switcher.test.tsx`; live check) |
+| UI-014 | Create junction via form | PDF | 10 | AUTOMATED_TEST_VERIFIED — React Hook Form + Zod with the backend's rules (safety minimums), timings in seconds sent as ms, server 409/400 mapped onto fields, switches to the new junction (`tests/create-junction-form.test.tsx`; live check) |
+| UI-015 | Loading, disabled states, error banners | PDF | 10–13 | IN_PROGRESS — foundation done: skeletons, disabled submit/switcher, unreachable/error banners with request id, stale data marked "out of date" (ED-083); extended in 11–13 |
+| UI-016 | Clean, responsive | PDF | 10–13 | IN_PROGRESS — shell responsive (checked at 375 px and desktop); extended in 11–13 |
