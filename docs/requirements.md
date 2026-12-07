@@ -134,16 +134,16 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | API-007 | `POST /api/controller/ack` | PDF | – | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 | API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | AUTOMATED_TEST_VERIFIED |
 | API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | `@asteasolutions/zod-to-openapi` (OpenAPI 3.1) from the validation schemas (ED-035) | I: `tests/integration/openapi.test.ts`; M | 2 | AUTOMATED_TEST_VERIFIED — Swagger UI "Try it out" also checked in a browser |
-| API-010 | Exported OpenAPI as API docs deliverable | PDF | `npm run openapi:export` → `docs/api/openapi.json`; drift test | I: `tests/integration/openapi.test.ts` (drift); A: `tests/architecture/api-contract.test.ts` | 2, 14 | IN_PROGRESS — exported and in sync with the backend (0.7.0, all error codes documented as an enum); final export at submission |
+| API-010 | Exported OpenAPI as API docs deliverable | PDF | `npm run openapi:export` → `docs/api/openapi.json` (OpenAPI 3.1, importable into Postman/Insomnia); `docs/api/README.md` with endpoint list and a curl walkthrough | I: `tests/integration/openapi.test.ts` (drift); A: `tests/architecture/api-contract.test.ts`; the walkthrough was run verbatim against a clean install | 2, 14 | AUTOMATED_TEST_VERIFIED — final export identical to the committed file (no drift) |
 | API-011 | Consistent error envelope, no stack traces | MI | `{error:{code,message,details?,request_id}}`; 404/400/413/415/409/503/500 (ED-036) | U: `tests/unit/api/error-handling.test.ts`; I; A: `tests/architecture/api-contract.test.ts` (documented codes = `ERROR_CODES` = codes the source can produce, ED-076) | 2, 9 | AUTOMATED_TEST_VERIFIED |
 | DOC-001 | README: Architecture & Concurrency Strategy | PDF | README §1: layers, controller path, five concurrency layers, tests, load check, single-instance scope | doc, review | 4–9 | IMPLEMENTED — describes the implemented backend (accuracy pass in Phase 9) |
 | DOC-002 | README: Scheduling & State Machine | PDF | README §2: signal model, graph, kernel, state machine, scoring formula and rules, worked example, arbitration table | doc, review | 3–9 | IMPLEMENTED — describes the implemented backend (accuracy pass in Phase 9) |
 | DOC-003 | README: Crash Recovery Protocol | PDF | README §3: what survives, the recovery rule, mid-transition table, verification and drills | doc, review | 8, 9 | IMPLEMENTED |
 | DOC-004 | README: Assumptions / Questions / Requirement Issues | PDF | README §4 | doc | ongoing | IMPLEMENTED — backend assumptions complete; frontend assumptions added in later phases |
-| DOC-005 | README: Implementation Status & Next Steps | PDF | README §5 (status table, quality gate, known limitations, next steps) | doc | ongoing | IN_PROGRESS — current up to the backend gate; updated until submission |
-| DOC-006 | README: AI / Tool Usage | PDF | README §6 | doc | ongoing | IN_PROGRESS — updated until submission |
-| DOC-007 | Remaining items documented (partial submission) | PDF | README §5 | doc | 14 | NOT_STARTED |
-| DOC-008 | Requirements, decisions and progress documentation | MI | `docs/requirements.md`, `docs/engineering-decisions.md` (tracked); progress log kept locally by the owner | review | 1+ | IN_PROGRESS — maintained every phase |
+| DOC-005 | README: Implementation Status & Next Steps | PDF | README §5 (status table, backend and console quality gates, known limitations, remaining items, next steps) | doc | 1–14 | IMPLEMENTED |
+| DOC-006 | README: AI / Tool Usage | PDF | README §6 (tool, how the work was controlled and validated, where the AI was wrong and how it was caught) | doc | 1–14 | IMPLEMENTED |
+| DOC-007 | Remaining items documented (partial submission) | PDF | README §5 "Remaining items (not implemented)" with reasons, plus known limitations | doc | 14 | IMPLEMENTED |
+| DOC-008 | Requirements, decisions and progress documentation | MI | `docs/requirements.md`, `docs/engineering-decisions.md` (ED-001…ED-096, tracked); progress log kept locally by the owner | review | 1–14 | IMPLEMENTED |
 
 ## Infrastructure (INF)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -176,3 +176,14 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | UI-014 | Create junction via form | PDF | 10 | AUTOMATED_TEST_VERIFIED — React Hook Form + Zod with the backend's rules (safety minimums), timings in seconds sent as ms, server 409/400 mapped onto fields, switches to the new junction (`tests/create-junction-form.test.tsx`; live check) |
 | UI-015 | Loading, disabled states, error banners | PDF | 10–13 | AUTOMATED_TEST_VERIFIED — skeletons, "Loading junctions…", disabled in-flight/inapplicable controls, refusals vs errors with request id, auto-fading results, stale data faded and marked, empty/filtered-empty states (ED-083, ED-088, ED-091, ED-094) |
 | UI-016 | Clean, responsive | PDF | 10–13 | AUTOMATED_TEST_VERIFIED — control-room palette, gentle gradients, Framer Motion throughout (respects reduced motion); live view and controls checked at 375 px (no overflow); history table scrolls horizontally on narrow screens |
+
+## Status summary (submission, 2026-12-07)
+
+| Status | Requirements |
+|---|---|
+| `AUTOMATED_TEST_VERIFIED` | 101 |
+| `IMPLEMENTED` | 20 |
+| `NOT_STARTED` | 1 |
+| **Total** | **122** |
+
+The only requirement not started is ARC-007 (MQTT transport), which is optional in the assessment. No requirement is marked `MANUALLY_VERIFIED`: that status is reserved for checks the project owner has confirmed.
