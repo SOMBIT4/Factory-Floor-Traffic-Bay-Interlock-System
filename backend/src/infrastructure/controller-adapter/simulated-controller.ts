@@ -90,6 +90,11 @@ export class SimulatedSignalController implements SignalController, ControllerSi
     return Promise.resolve();
   }
 
+  /** After a restart: the simulated lights show the last persisted actual aspect (ED-018). */
+  restore(junctionId: string, displayedAspect: SignalAspect | null): void {
+    this.simulation(junctionId).displayedAspect = displayedAspect;
+  }
+
   view(junctionId: string): SimulatorView {
     const sim = this.simulation(junctionId);
     return {

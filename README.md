@@ -361,10 +361,66 @@ depth was added after a property test found the gap.
 
 ## 3. Crash Recovery Protocol
 
-*Planned design (approved); implementation in progress.* See ED-018. On restart: abandon
-unconfirmed commands, never resume a previous green blindly, command a conservative
-YELLOW → ALL_RED descent with full intervals from fresh confirmation, then resume the persisted
-mode.
+*Implemented* (ED-018, ED-071 to ED-074): `RECOVERY_STARTED` in the state machine; startup in
+`backend/src/server.ts`.
+
+**What survives a crash.** Everything that matters is in PostgreSQL and is written in the same
+transaction as the decision that produced it:
+- junction mode, goal, desired and confirmed actual aspect with its confirmation time;
+- the pending command and its deadline;
+- possible aspects, emergency axis, manual override and its expiry;
+- vehicle presence (queues), telemetry and operator-command de-duplication;
+- the append-only audit log.
+
+Timers, the executor and the simulator are in memory only and are rebuilt.
+
+**The core rule: nothing unconfirmed is trusted.** On startup, **before the HTTP server accepts a
+single request**, every junction receives a `RECOVERY_STARTED` event:
+
+1. **Abandon** the command that was pending at the crash (`ABANDONED`, reason `RESTART`). It
+   may or may not have executed, so it is never confirmed after the fact; a late ACK for it is
+   ignored and audited.
+2. **Forget the actual state.** It becomes UNKNOWN, but the junction remembers every aspect the
+   signals *might* be showing: the last confirmed aspect plus the abandoned command's target.
+   The controller is UNKNOWN until it answers again, and greens require a confirmed ONLINE
+   controller.
+3. **Expire** any manual override whose time ran out during the outage.
+4. **Descend conservatively** through the normal planner and safety kernel, never a special
+   path. If an axis might be green or yellow, it is cleared through its own **YELLOW**, then
+   **ALL_RED**. Every hold (yellow ≥ 5 s, all-red ≥ 2 s) restarts from the **fresh**
+   confirmation; time before the crash is never counted. If nothing could be showing, ALL_RED is
+   simply re-confirmed (held 2 s).
+5. **Resume the persisted mode and goal.** AUTOMATIC lets the scheduler continue, MANUAL
+   resumes its axis if not expired, EMERGENCY serves the waiting emergency, and DEGRADED stays
+   degraded (a fault needs an operator reset even across restarts).
+
+Any failure during recovery (NACK, no ACK within 3 s, controller OFFLINE, conflicting report)
+is an ordinary fault: DEGRADED and fail-safe. If recovery cannot run at all (database
+unreachable), the process exits and Docker restarts it; no traffic is served in an unknown
+state.
+
+**Mid-transition cases:**
+
+| Crash while… | Possible aspects | Recovery sequence |
+|---|---|---|
+| NS green confirmed, nothing pending | NS_GREEN | NS_YELLOW (5 s) → ALL_RED (2 s) → resume goal |
+| NS green, NS_YELLOW sent but unconfirmed | NS_GREEN, NS_YELLOW | abandon → NS_YELLOW (5 s fresh) → ALL_RED (2 s) → resume |
+| NS yellow confirmed, ALL_RED unconfirmed | NS_YELLOW, ALL_RED | abandon → NS_YELLOW again (5 s fresh) → ALL_RED → resume |
+| ALL_RED confirmed, EW_GREEN unconfirmed | ALL_RED, EW_GREEN | abandon → EW_YELLOW (5 s) → ALL_RED (2 s) → resume |
+| ALL_RED confirmed, nothing pending | ALL_RED | ALL_RED re-confirmed (2 s) → resume |
+| Already DEGRADED (fail-safe descent) | as recorded | descent restarts; stays DEGRADED until an operator reset |
+
+**Verified:**
+- 10 unit tests, one per starting point.
+- A `restart` action in the 5,000-run safety property test: after any restart, nothing
+  unconfirmed survives and no green is commanded.
+- Integration tests with a second application instance on the same database.
+- A mutation check: a recovery that trusts the pre-crash state fails 11 tests.
+- **Two real crash drills:**
+  1. A server process was hard-killed while NS_YELLOW was unconfirmed. The yellow was abandoned
+     and re-issued; ALL_RED followed after 5.0 s and the resumed EW_GREEN after 2.1 s.
+  2. `docker compose kill backend` during a fail-safe descent. The descent restarted with fresh
+     holds, the junction stayed DEGRADED, and the audit history was intact.
 
 ## 4. Assumptions / Questions / Requirement Issues
 
@@ -409,7 +465,7 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Deterministic scheduling: scoring, starvation protection, min/max green, hysteresis; telemetry drives real signal changes | Done |
 | Emergency preemption (FIFO, bypasses min green, never clearance; flagged when DEGRADED) | Done |
 | Operator commands `POST /api/junctions/:id/commands`: manual green with expiry, return to automatic / fault reset; idempotent | Done |
-| Crash recovery (conservative restart) | Not started |
+| Crash recovery: recovery before serving traffic, abandon unconfirmed, conservative descent with fresh holds, resume persisted mode | Done |
 | Operator console | Not started (initialization screen only) |
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

@@ -793,3 +793,60 @@ necessary assumption.
 - **Test fix:** the integration test first generated command ids from a counter that restarted
   every run. Ids are global and permanent, so reruns collided (`COMMAND_ID_CONFLICT`, correct
   behaviour). The ids are now unique per run.
+
+---
+
+## M. Phase 8 implementation decisions (crash recovery)
+
+### ED-071 Recovery is a state-machine event
+- `RECOVERY_STARTED`, a pure reducer step:
+  1. abandon the pending command (`COMMAND_ABANDONED`, reason `RESTART`; stored status
+     `ABANDONED`);
+  2. actual becomes UNKNOWN, with `possibleAspects` = last confirmed aspect + abandoned target;
+  3. controller becomes UNKNOWN;
+  4. record `RECOVERY_STARTED` with the previous actual, possible aspects, abandoned command and
+     the mode and goal to resume.
+- Overdue manual overrides expire first, through the existing per-event expiry.
+- The descent is done by the ordinary planner and kernel. No recovery-specific signal logic
+  exists, so recovery cannot bypass clearance.
+- Mode and goal are kept: AUTOMATIC, MANUAL, EMERGENCY and DEGRADED all resume as persisted. A
+  fault survives a restart and still needs an operator reset (ED-016).
+- **Requirements:** REC-004.
+
+### ED-072 Recover before serving traffic
+- `server.ts` awaits `application.start()` (simulator restore, `recoverAll`, maintenance
+  loop) before `listen()`.
+- `recoverAll` processes at most 3 junctions at a time (ED-064). A junction whose recovery
+  fails is logged and stays fail-safe through timeouts and the sweep. If startup itself fails,
+  the process exits non-zero and Docker restarts it.
+- Shutdown handles a server that never started listening.
+- With about 900 junctions (the test database) recovery took 24 s before `listen`; the dev
+  database's handful of junctions recover almost instantly.
+- **Requirements:** REC-004.
+
+### ED-073 Simulator restore
+- On startup the simulated controller's displayed aspect is set from each junction's last
+  persisted confirmed aspect, before recovery.
+- Simulator settings (AUTO_ACK, latency, failure injection) are deliberately not persisted;
+  they reset to defaults on restart.
+- **Requirements:** ED-018.
+
+### ED-074 Verification
+- **Unit (10):** recovery from a confirmed green, unconfirmed yellow, mid-yellow with ALL_RED
+  unconfirmed, unconfirmed green, ALL_RED, DEGRADED, expired manual, valid manual, EMERGENCY, and
+  a failed recovery (timeout → DEGRADED).
+- **Property:** a `restart` action in the safety simulation. Invariants: actual and controller
+  UNKNOWN after a restart, no pending command survives, no green straight after, DEGRADED kept.
+  Passes at 5,000 runs.
+- **Integration (4):** a second application instance on the same database recovers, with exact
+  command history and fresh holds checked. DEGRADED is kept, an expired manual is dropped, and
+  queues and audit survive (AUD-004, REC-001).
+- **Mutation check:** a recovery that keeps the pre-crash actual state → 11 tests fail.
+  Reverted.
+- **Crash drills:** a hard-killed server process (test database) and `docker compose kill`
+  (dev database, JUNCTION_A, afterwards reset to AUTOMATIC). Both recovered correctly with zero
+  errors. In the Docker drill the crash happened during a fail-safe descent; the junction
+  correctly stayed DEGRADED.
+- **Test fix:** the restart test's second instance needed its virtual clock set after the
+  crash time, because each instance's fake clock starts at real "now".
+- **Requirements:** REC-005, AUD-004.

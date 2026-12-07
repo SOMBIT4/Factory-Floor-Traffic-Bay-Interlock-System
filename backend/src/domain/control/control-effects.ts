@@ -23,6 +23,7 @@ export const DOMAIN_RECORD_TYPES = [
   'MANUAL_OVERRIDE_REFRESHED',
   'MANUAL_OVERRIDE_ENDED',
   'MANUAL_OVERRIDE_REJECTED',
+  'RECOVERY_STARTED',
 ] as const;
 export type DomainRecordType = (typeof DOMAIN_RECORD_TYPES)[number];
 

@@ -53,7 +53,8 @@ type Action =
   | { kind: 'reset' }
   | { kind: 'emergency'; axis: 'NS' | 'EW' | null }
   | { kind: 'manual'; axis: 'NS' | 'EW'; durationMs: number }
-  | { kind: 'returnToAutomatic' };
+  | { kind: 'returnToAutomatic' }
+  | { kind: 'restart' };
 
 const colour = fc.constantFrom(...SIGNAL_COLOURS);
 const randomSignals = fc.record({ NORTH: colour, SOUTH: colour, EAST: colour, WEST: colour });
@@ -107,6 +108,7 @@ const action: fc.Arbitrary<Action> = fc.oneof(
     }),
   },
   { weight: 1, arbitrary: fc.constant({ kind: 'returnToAutomatic' as const }) },
+  { weight: 1, arbitrary: fc.constant({ kind: 'restart' as const }) },
 );
 
 const timing: fc.Arbitrary<JunctionTiming> = fc.record({
@@ -188,6 +190,9 @@ function simulate(junctionTiming: JunctionTiming, actions: readonly Action[]): S
         break;
       case 'returnToAutomatic':
         event = { type: 'RETURN_TO_AUTOMATIC_REQUESTED', operatorId: 'prop-test' };
+        break;
+      case 'restart':
+        event = { type: 'RECOVERY_STARTED' };
         break;
     }
     const result = applyControlEvent(state, event, {
@@ -285,6 +290,20 @@ function checkStep({ before, event, result, now }: Step, confirmedHistory: Confi
     }
   }
   if (after.manualOverride && after.manualOverride.expiresAt <= now) fail('expired override kept');
+
+  // 11. Crash recovery (ED-018): nothing unconfirmed survives a restart, nothing is assumed.
+  if (event.type === 'RECOVERY_STARTED') {
+    if (after.actualAspect !== 'UNKNOWN') fail('actual state trusted across a restart');
+    if (after.controllerStatus !== 'UNKNOWN') fail('controller status trusted across a restart');
+    if (
+      before.pendingCommand &&
+      after.pendingCommand?.commandId === before.pendingCommand.commandId
+    ) {
+      fail('pending command survived a restart');
+    }
+    if (commands.some((command) => isGreen(command.target))) fail('green right after a restart');
+    if (before.mode === 'DEGRADED' && after.mode !== 'DEGRADED') fail('restart cleared a fault');
+  }
 
   // 8. Actual changes only on a matching ACK, or to UNKNOWN on a fault.
   if (after.actualAspect !== before.actualAspect && after.actualAspect !== 'UNKNOWN') {
@@ -395,6 +414,10 @@ describe('safety invariants hold for any sequence of events (property-based)', (
           for (const command of issuedCommands(result))
             seen.add(`${command.from}->${command.target}`);
           seen.add(result.state.mode);
+          if (
+            result.effects.some((e) => e.type === 'RECORD' && e.record.type === 'RECOVERY_STARTED')
+          )
+            seen.add('RECOVERY');
           if (result.rejection) seen.add(result.rejection.code);
         }
       }),
@@ -416,6 +439,7 @@ describe('safety invariants hold for any sequence of events (property-based)', (
         'MANUAL',
         'EMERGENCY_ACTIVE',
         'MANUAL_TRANSITION_IN_PROGRESS',
+        'RECOVERY',
       ]),
     );
   });

@@ -219,7 +219,25 @@ export class JunctionControlService {
     return { result };
   }
 
-  /** On startup: one TICK per junction issues initial commands and detects overdue ones. */
+  /**
+   * Startup crash recovery (ED-018): one RECOVERY_STARTED per junction, at most a few at a time.
+   * A junction that fails to recover is logged; the sweep and timeouts keep it fail-safe.
+   * `scope` limits recovery to some junctions (tests share one database).
+   */
+  async recoverAll(scope?: { junctionIds: readonly string[] }): Promise<void> {
+    const junctionIds = scope
+      ? [...scope.junctionIds]
+      : await this.deps.repository.listJunctionIds();
+    await forEachWithConcurrency(junctionIds, BACKGROUND_CONCURRENCY, async (id) => {
+      try {
+        await this.apply(id, { type: 'RECOVERY_STARTED' }, { actor: 'recovery' });
+      } catch (error) {
+        this.deps.logger.error({ err: error, junctionId: id }, 'junction recovery failed');
+      }
+    });
+  }
+
+  /** One TICK per junction (kept for diagnostics; startup uses recoverAll). */
   async tickAll(): Promise<void> {
     const junctionIds = await this.deps.repository.listJunctionIds();
     await forEachWithConcurrency(junctionIds, BACKGROUND_CONCURRENCY, (id) => this.tickSafely(id));
