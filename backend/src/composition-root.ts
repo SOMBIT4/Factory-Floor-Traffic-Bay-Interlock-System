@@ -45,7 +45,7 @@ export interface Application {
   readonly control: JunctionControlService;
   readonly simulator: SimulatedSignalController;
   readonly scheduler: WakeupScheduler;
-  /** Startup work: one TICK per junction, then the periodic safety sweep. */
+  /** Startup: crash recovery for every junction (ED-018), then the periodic safety sweep. */
   start(): Promise<void>;
   /** Stops timers and the sweep (call before closing the database pool). */
   stop(): void;
@@ -127,7 +127,12 @@ export function buildApplication(
     simulator,
     scheduler,
     async start() {
-      await control.tickAll();
+      // The simulated lights start where the persisted state says they were (ED-018).
+      for (const junction of await junctions.list()) {
+        const actual = junction.state.actualAspect;
+        simulator.restore(junction.id, actual === 'UNKNOWN' ? null : actual);
+      }
+      await control.recoverAll();
       maintenance.start();
     },
     stop() {

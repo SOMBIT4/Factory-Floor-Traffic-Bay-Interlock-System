@@ -39,6 +39,8 @@ export type ControlEvent =
       readonly reason?: string;
     }
   /** Operator ends manual control, cancels a suspended override, or resets a fault (ED-014). */
-  | { readonly type: 'RETURN_TO_AUTOMATIC_REQUESTED'; readonly operatorId: string };
+  | { readonly type: 'RETURN_TO_AUTOMATIC_REQUESTED'; readonly operatorId: string }
+  /** The backend (re)started: nothing unconfirmed may be trusted (ED-018, REC-004). */
+  | { readonly type: 'RECOVERY_STARTED' };
 
 export type ControlEventType = ControlEvent['type'];

@@ -128,6 +128,9 @@ export function applyControlEvent(
     case 'RETURN_TO_AUTOMATIC_REQUESTED':
       handleReturnToAutomatic(t, event.operatorId);
       break;
+    case 'RECOVERY_STARTED':
+      handleRecovery(t);
+      break;
   }
 
   advance(t);
@@ -380,6 +383,48 @@ function handleFaultReset(t: Transition, requestedBy: string): void {
     setMode(t, 'EMERGENCY', 'EMERGENCY_VEHICLE');
     setGoal(t, greenFor(emergency), 'EMERGENCY', 'emergency vehicle waiting after fault reset');
   }
+}
+
+/**
+ * Crash recovery (ED-018, REC-004), applied to every junction on startup before traffic is
+ * served. Nothing unconfirmed is trusted:
+ * - a command that was pending at the crash is abandoned (it may or may not have executed);
+ * - the actual state becomes UNKNOWN, remembering every aspect the signals might show (the last
+ *   confirmed one and the abandoned command's target);
+ * - the controller is UNKNOWN until it answers again (greens need a confirmed ONLINE controller).
+ * The planner then descends conservatively - through the yellow of any possibly-active axis,
+ * then ALL_RED - with every clearance held from a fresh confirmation, before the persisted goal
+ * and mode (AUTOMATIC, MANUAL if not expired, EMERGENCY, or DEGRADED) take over again.
+ * Overdue manual overrides have already expired (expireManualOverride runs first).
+ */
+function handleRecovery(t: Transition): void {
+  const { actualAspect, possibleAspects, pendingCommand, controllerStatus } = t.state;
+  const possible = new Set<SignalAspect>(
+    actualAspect === 'UNKNOWN' ? possibleAspects : [actualAspect],
+  );
+  if (pendingCommand) {
+    possible.add(pendingCommand.target);
+    t.record('COMMAND_ABANDONED', {
+      command_id: pendingCommand.commandId,
+      target: pendingCommand.target,
+      reason: 'RESTART',
+    });
+  }
+  t.update({
+    actualAspect: 'UNKNOWN',
+    actualSince: null,
+    possibleAspects: [...possible],
+    pendingCommand: null,
+    controllerStatus: 'UNKNOWN',
+  });
+  t.record('RECOVERY_STARTED', {
+    previous_actual: actualAspect,
+    previous_controller_status: controllerStatus,
+    possible_aspects: [...possible],
+    abandoned_command: pendingCommand?.commandId ?? null,
+    resume_mode: t.state.mode,
+    resume_goal: t.state.goal.aspect,
+  });
 }
 
 /** Manual overrides expire on any event at or after their deadline, also during EMERGENCY. */

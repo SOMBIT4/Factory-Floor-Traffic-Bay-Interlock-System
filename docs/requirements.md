@@ -113,14 +113,14 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | AUD-001 | `GET /api/junctions/:id/history` | PDF | Keyset pagination on audit id (ED-054) | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-002 | Filter by event type, direction, mode | PDF | Query params + indexes | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-003 | Immutable audit log | PDF | ED-019: statement-level triggers reject UPDATE/DELETE/TRUNCATE on `audit_logs` (and `telemetry_events`, ED-055); no modify API | I: `tests/integration/audit-immutability.test.ts`, `telemetry.test.ts` | 2, 4 | AUTOMATED_TEST_VERIFIED |
-| AUD-004 | Audit survives restarts | PDF | PostgreSQL | R | 8 | NOT_STARTED |
+| AUD-004 | Audit survives restarts | PDF | PostgreSQL, append-only | R: `tests/integration/recovery.test.ts`; D (kill/start drill) | 8 | AUTOMATED_TEST_VERIFIED |
 | AUD-005 | Time range + pagination | MI | from (inclusive) / to (exclusive) / limit / cursor | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-006 | Records explain why | MI | Telemetry audit details; every state-machine record (COMMAND_*, FAULT_DETECTED, MODE_CHANGED, GOAL_*, FEEDBACK_IGNORED) persisted with details | U; I | 3–8 | IN_PROGRESS — operator commands Phase 7 |
-| REC-001 | Persist mode, queues, audit | PDF | Tables + columns; queues derived from persisted vehicle presence | R | 2–8 | IN_PROGRESS — mode, desired/actual, vehicle presence (queues), audit persisted; restart drill Phase 8 |
-| REC-002 | README: mid-transition crash design | PDF | README §3 | doc | 8 | NOT_STARTED |
-| REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states (goal, desired, actual, possible, emergency, manual override + expiry), controller_commands, telemetry and operator-command dedup | I | 3–8 | IMPLEMENTED — restart drill Phase 8 |
-| REC-004 | Startup recovery (conservative descent) | MI, ENG | ED-018 | U, R | 8 | NOT_STARTED |
-| REC-005 | Docker restart verified | MI | Restart drill | M, D | 8–9 | NOT_STARTED |
+| REC-001 | Persist mode, queues, audit | PDF | junction_states, vehicles, audit_logs | R: `tests/integration/recovery.test.ts` (queues and audit after restart) | 2–8 | AUTOMATED_TEST_VERIFIED |
+| REC-002 | README: mid-transition crash design | PDF | README §3 (protocol + mid-transition table) | doc | 8 | IMPLEMENTED |
+| REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states, controller_commands, operator_commands, telemetry_events | R | 3–8 | AUTOMATED_TEST_VERIFIED |
+| REC-004 | Startup recovery (conservative descent) | MI, ENG | `RECOVERY_STARTED` before listen (ED-018, ED-071..073) | U: `tests/unit/domain/recovery.test.ts`; P (restart action); R: `tests/integration/recovery.test.ts`; mutation | 8 | AUTOMATED_TEST_VERIFIED |
+| REC-005 | Docker restart verified | MI | Hard-kill drill (host process) + `docker compose kill/start` drill | D | 8–9 | AUTOMATED_TEST_VERIFIED — drills run by Claude; owner manual drill pending |
 
 ## API and documentation (API / DOC)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
