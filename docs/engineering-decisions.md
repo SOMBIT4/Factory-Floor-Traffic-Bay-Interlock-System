@@ -1185,3 +1185,57 @@ necessary assumption.
   - all counts **equal the database** (187 / 10 / 5);
   - switching junction keeps the tab.
 - **Requirements:** UI-012.
+
+## S. Phase 14 (submission readiness)
+
+### ED-096 Submission package and final verification
+- **API deliverable:**
+  - `docs/api/openapi.json` (OpenAPI 3.1; the final export is identical to the committed file);
+  - Swagger UI at `/api-docs`;
+  - `docs/api/README.md`: endpoint list, Postman/Insomnia import, and a curl walkthrough.
+
+  No separate Postman collection: the OpenAPI file imports directly and cannot drift.
+- **The walkthrough was run verbatim** against a clean install, and that caught a documentation
+  bug: the example timestamps were *local* time written as UTC, so they lay in the future, and
+  the backend correctly rejected them (400, "more than 60 s ahead"). The examples now use a past
+  UTC timestamp, with a note explaining the rule.
+- **Clean install from the committed code:**
+  - `git archive` of `master` (`5b05769`) into a throwaway folder; read-only on the repository,
+    with no clone or branch;
+  - run as Compose project `fti-final` on its own ports;
+  - 4 migrations applied, seed created JUNCTION_A, the test database exists, and recovery ran
+    before listening;
+  - health, Swagger and the console returned 200, and the console reached its own backend (CORS);
+  - from that copy, a clean `npm ci` then **backend 443/443** (against its own test database)
+    and **frontend 69/69**.
+
+  Afterwards only the `fti-final` project's volume was removed (approved by the owner); the
+  development volume was untouched.
+- **Final gates on the branch:**
+  - backend typecheck, lint, format, build, `test:coverage` (443/443; lines 96.09 %, branches
+    91.24 %), audit 0;
+  - frontend typecheck, lint, format, 69/69 tests, build, audit 0.
+- **Documentation:** a README status block, deliverables, an "Evaluate in 5 minutes" guide, the
+  console assumptions (§4), remaining items and next steps (§5), and an honest AI-usage account
+  (§6). Requirements end with 122 rows: 101 `AUTOMATED_TEST_VERIFIED`, 20 `IMPLEMENTED`, 1
+  `NOT_STARTED` (MQTT, optional). None are `MANUALLY_VERIFIED`, because that status is reserved
+  for owner-confirmed checks.
+- **README rewritten for submission:**
+  - a table of contents, highlights and a system diagram;
+  - a **database ERD** (Mermaid, generated from `schema.prisma`), a table of roles, and the
+    integrity rules enforced by the database (append-only triggers, the one-pending-command
+    index, CHECKs);
+  - each mandatory section split into numbered subsections;
+  - §4 completed with ambiguities, domain assumptions, an **edge-case table** and a
+    **trade-off table**;
+  - §5 with explicit Completed, **Partially implemented**, Not implemented, Known limitations,
+    Quality gates and Next steps;
+  - a testing-strategy overview;
+  - a correction: §3 listed three crash drills under "Two real crash drills".
+
+  Both Mermaid diagrams were parsed and rendered with `mermaid` 11 before submission; the
+  overlapping labels were fixed. Claims new to the rewrite were checked against the code, for
+  example that the outbox sweep only re-sends `PENDING` commands, so recovery's abandoned
+  commands are never sent; one wording was corrected (the fault-reset refusal lists its unmet
+  preconditions in the audit entry, not in the HTTP response).
+- **Requirements:** API-010, DOC-001…DOC-008.
