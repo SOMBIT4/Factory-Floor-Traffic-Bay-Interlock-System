@@ -1,12 +1,12 @@
 import type { z } from 'zod';
 
-import type { ErrorDetail } from './validators/common.schemas.js';
+import type { ErrorCode, ErrorDetail } from './validators/common.schemas.js';
 
 /** A failure the transport layer already knows how to answer (status + stable code). */
 export class HttpError extends Error {
   constructor(
     readonly status: number,
-    readonly code: string,
+    readonly code: ErrorCode,
     message: string,
     readonly details?: ErrorDetail[],
   ) {

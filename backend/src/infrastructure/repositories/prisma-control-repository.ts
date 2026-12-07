@@ -298,17 +298,6 @@ export class PrismaControlRepository implements ControlRepository {
     return rows.map((row) => row.junctionId);
   }
 
-  async findRecentCommands(junctionId: string, limit: number): Promise<CommandRecord[]> {
-    const rows = await this.guard(() =>
-      this.prisma.controllerCommand.findMany({
-        where: { junctionId },
-        orderBy: { issuedAt: 'desc' },
-        take: limit,
-      }),
-    );
-    return rows.map(toCommandRecord);
-  }
-
   private async guard<T>(query: () => Promise<T>): Promise<T> {
     try {
       return await query();

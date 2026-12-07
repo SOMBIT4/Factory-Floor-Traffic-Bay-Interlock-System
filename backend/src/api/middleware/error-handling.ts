@@ -2,7 +2,7 @@ import type { ErrorRequestHandler, Request, RequestHandler, Response } from 'exp
 
 import { ApplicationError, DomainValidationError } from '../../application/errors.js';
 import { HttpError } from '../http-errors.js';
-import type { ErrorDetail, ErrorResponse } from '../validators/common.schemas.js';
+import { isErrorCode, type ErrorDetail, type ErrorResponse } from '../validators/common.schemas.js';
 import { requestIdOf } from './request-logging.js';
 
 /** HTTP status for each application error code. Unlisted codes are treated as server faults. */
@@ -54,16 +54,20 @@ function fromBodyParser(error: BodyParserError): HttpError {
 function toHttpError(error: unknown): HttpError | undefined {
   if (error instanceof HttpError) return error;
   if (error instanceof DomainValidationError) {
+    // DomainValidationError.code is always VALIDATION_ERROR.
     const details: ErrorDetail[] = error.fields.map((field) => ({
       location: 'body',
       path: field.path,
       message: field.message,
     }));
-    return new HttpError(400, error.code, error.message, details);
+    return new HttpError(400, 'VALIDATION_ERROR', error.message, details);
   }
   if (error instanceof ApplicationError) {
     const status = APPLICATION_ERROR_STATUS[error.code];
-    return status === undefined ? undefined : new HttpError(status, error.code, error.message);
+    // An application code without a documented HTTP mapping is treated as a server fault.
+    return status === undefined || !isErrorCode(error.code)
+      ? undefined
+      : new HttpError(status, error.code, error.message);
   }
   if (isBodyParserError(error)) return fromBodyParser(error);
   return undefined;

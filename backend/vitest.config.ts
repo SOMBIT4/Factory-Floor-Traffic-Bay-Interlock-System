@@ -10,6 +10,22 @@ export default defineConfig({
   test: {
     environment: 'node',
     restoreMocks: true,
+    // \`npm run test:coverage\`: measured over both projects; the run fails below the thresholds.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      exclude: [
+        'src/generated/**', // Prisma client, generated
+        'src/server.ts', // process entry point: exercised by the Docker and crash drills
+      ],
+      reporter: ['text-summary', 'text', 'html'],
+      reportsDirectory: 'coverage',
+      thresholds: {
+        lines: 85,
+        // The domain holds every safety rule.
+        'src/domain/**/*.ts': { lines: 95 },
+      },
+    },
     projects: [
       {
         extends: true,

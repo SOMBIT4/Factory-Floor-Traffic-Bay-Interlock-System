@@ -103,12 +103,13 @@ interface TaskOutcome<T> {
 }
 
 /**
- * Runs the pure junction state machine against persisted state (Phase 5 wiring of Phase 3).
+ * Runs the pure junction state machine against persisted state.
  *
- * Every input - controller feedback, timer ticks, (later) scheduler, emergency and operator
- * goals - is applied the same way:
+ * Every input - controller feedback, timer ticks, operator commands, crash recovery and (via
+ * a wake-up) telemetry queue changes - is applied the same way:
  *   1. inside the junction's serial executor (ED-017, CON-004);
- *   2. in ONE transaction: load state, run the reducer, save state + commands + audit;
+ *   2. in ONE transaction: the event, then emergency arbitration, then the scheduler, each
+ *      saved (revision-checked) with its commands and audit entries;
  *   3. only after commit: send new commands to the controller (outbox, CON-005) and arm timers.
  */
 export class JunctionControlService {
@@ -235,12 +236,6 @@ export class JunctionControlService {
         this.deps.logger.error({ err: error, junctionId: id }, 'junction recovery failed');
       }
     });
-  }
-
-  /** One TICK per junction (kept for diagnostics; startup uses recoverAll). */
-  async tickAll(): Promise<void> {
-    const junctionIds = await this.deps.repository.listJunctionIds();
-    await forEachWithConcurrency(junctionIds, BACKGROUND_CONCURRENCY, (id) => this.tickSafely(id));
   }
 
   /**

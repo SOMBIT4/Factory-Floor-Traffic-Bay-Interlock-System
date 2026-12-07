@@ -850,3 +850,94 @@ necessary assumption.
 - **Test fix:** the restart test's second instance needed its virtual clock set after the
   crash time, because each instance's fake clock starts at real "now".
 - **Requirements:** REC-005, AUD-004.
+
+## N. Phase 9 implementation decisions (backend hardening quality gate)
+
+### ED-075 Coverage tooling and thresholds
+- **Decision:** `@vitest/coverage-v8` 5.1.2 (pinned exactly, same version as Vitest) and
+  `npm run test:coverage`, measured over both test projects. The run fails below 85 % lines
+  overall or 95 % lines in `src/domain/**`, where every safety rule lives.
+- **Excluded:** the generated Prisma client and `src/server.ts` (the process entry point, covered
+  by the crash drills and the Docker first-install check instead).
+- **Alternatives:** Istanbul instrumentation (slower; not needed on Node 24); no threshold
+  (coverage could silently fall).
+- **Result (final gate run):** 96.09 % lines, 91.24 % branches, 95.44 % statements, 94.93 %
+  functions; domain folders 98.5–100 % lines. The HTML report goes to `backend/coverage/` (gitignored).
+- **Requirements:** INF-008, testing requirements.
+
+### ED-076 Error codes are a closed, documented set
+- **Decision:** `ERROR_CODES` in `api/validators/common.schemas.ts` lists all 20 codes. The
+  OpenAPI `ErrorResponse.code` is that enum. `HttpError.code` is typed as `ErrorCode`, and the
+  error handler and command route only forward a code that is in the set (`isErrorCode`).
+  Anything else becomes `INTERNAL_ERROR`. A domain validation error is mapped to
+  `VALIDATION_ERROR`.
+- **Reason:** Clients (and the operator console) can switch on codes safely, and the documented
+  contract cannot drift from the implementation.
+- **Guard test:** `tests/architecture/api-contract.test.ts` checks that the documented enum
+  equals `ERROR_CODES`, and that every code the source can produce (application error classes,
+  `new HttpError(...)`, forwarded policy rejections) is in it.
+- **Requirements:** API-011, API-010.
+
+### ED-077 Contract guard tests
+- **SAF-004 (intents only):** every request body and parameter in the OpenAPI document is
+  scanned, `$ref`s resolved recursively, for a signal colour, aspect, goal or direction-colour
+  map. The only exemption is the controller's own feedback (`reported_signals` on
+  `POST /api/controller/ack`), which is classified and can only ever cause a fault. A
+  self-check proves that the scan sees real request fields.
+- **ARC-005:** no file under `src/` names the junction `JUNCTION_A` as a whole word, except API
+  documentation examples (validators, OpenAPI builder). The seed must still name it. The
+  whole-word match was needed because the first version flagged the error code
+  `JUNCTION_ALREADY_EXISTS`.
+- **No history edits:** the API has no DELETE or PATCH endpoint. Its only PUT is the
+  simulator's settings.
+- **Requirements:** SAF-004, ARC-005, AUD-003.
+
+### ED-078 Hardening verification
+- **Dead code removed:** `tickAll` (replaced by the bounded sweep), `allowedTargetsFrom`,
+  `TimerScheduler.pendingWakeups` and `findRecentCommands` (port and repository). There is no
+  behaviour change; the full suite passed before and after.
+- **New unit tests:** the logger (level, and redaction of credentials, cookies, API keys and
+  connection strings), the system clock, and the maintenance loop (periodic, never overlapping,
+  survives a failing run, stops cleanly).
+- **Security review:** the only raw SQL is the constant health probe `SELECT 1`. There is no
+  `console`, `eval` or child process in `src/`, no secret literals, and responses carry no stack
+  traces or SQL.
+- **Clean install:** fresh `npm ci`, then type-check, lint, format check, build, `npm ls` and
+  `npm audit` (0 findings).
+- **First install:** the full stack in a throwaway Compose project (`-p fti-verify`, its own
+  ports) from an empty volume. It took 137 s: 4 migrations applied, seed created JUNCTION_A, the
+  test database existed, recovery ran before listening, and health, Swagger and the frontend
+  returned 200 with no errors. Only that project's volume was removed afterwards; the
+  development volume was untouched.
+- **Stability:** the full suite twice in a row, 443/443 both times. Safety property at 10,000
+  runs; presence and scheduling properties at 2,000 runs.
+- **Load (host server on the test database):**
+  - 200 vehicles on one junction, every event sent twice (400 parallel requests per phase),
+    passed. Arrivals took 7.1 s and clearances 10.6 s.
+  - 3 junctions at once with 40 and with 60 vehicles each passed, at 2.7–5.1 s per phase.
+  - With 3 × 400 simultaneous new connections, some were refused at the TCP level
+    (`ECONNREFUSED`). The refused requests never reached the application. The partially loaded
+    junctions stayed consistent: active vehicles equalled stored arrivals without a clearance,
+    with no server errors. This is recorded as a known limitation, not changed: real
+    controllers keep connections open, and a production deployment would sit behind a proxy.
+- **Restart under load:** a server was hard-killed during a 300-vehicle burst, with 114 events
+  committed. After the restart:
+  - recovery ran before `listen`;
+  - there were 114 active vehicles, matching the 114 stored arrivals;
+  - there were no duplicate event ids and no partial writes;
+  - the junction recovered to ALL_RED with its mode kept;
+  - a fresh burst on it passed;
+  - there were zero error logs.
+- **Requirements:** CON-001, CON-007, JUN-004, REC-005, ARC-003.
+
+### ED-079 Known limitations (accepted for this assessment)
+- No authentication or authorization (ED-021). The simulator endpoints are an open
+  development tool.
+- No rate limiting beyond the 16 KB body limit and the 1,000-task per-junction cap
+  (503 `SERVICE_BUSY`).
+- Single backend instance (ED-052).
+- `GET /api/junctions` is not paginated.
+- Startup recovery time grows with the junction count, by design: no traffic is served in an
+  unknown state.
+- Simulator settings reset on restart (ED-073).
+- Each is listed in README §5 with its reason.

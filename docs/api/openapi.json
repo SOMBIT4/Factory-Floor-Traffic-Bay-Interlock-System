@@ -166,7 +166,29 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "Stable machine-readable error code",
+                "enum": [
+                  "VALIDATION_ERROR",
+                  "INVALID_JSON",
+                  "BAD_REQUEST",
+                  "PAYLOAD_TOO_LARGE",
+                  "UNSUPPORTED_MEDIA_TYPE",
+                  "ROUTE_NOT_FOUND",
+                  "JUNCTION_NOT_FOUND",
+                  "UNKNOWN_COMMAND",
+                  "JUNCTION_ALREADY_EXISTS",
+                  "EVENT_ID_CONFLICT",
+                  "VEHICLE_STATE_CONFLICT",
+                  "COMMAND_ID_CONFLICT",
+                  "COMMAND_JUNCTION_MISMATCH",
+                  "EMERGENCY_ACTIVE",
+                  "JUNCTION_DEGRADED",
+                  "MANUAL_TRANSITION_IN_PROGRESS",
+                  "RECOVERY_PRECONDITIONS_NOT_MET",
+                  "SERVICE_UNAVAILABLE",
+                  "SERVICE_BUSY",
+                  "INTERNAL_ERROR"
+                ],
+                "description": "Stable machine-readable error code (complete list)",
                 "example": "VALIDATION_ERROR"
               },
               "message": {

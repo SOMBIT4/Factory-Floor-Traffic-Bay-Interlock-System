@@ -9,6 +9,7 @@ import {
   OperatorCommandResponseSchema,
   type OperatorCommandResponse,
 } from '../validators/command.schemas.js';
+import { isErrorCode } from '../validators/common.schemas.js';
 import { JunctionIdParamsSchema } from '../validators/junction.schemas.js';
 
 /**
@@ -36,9 +37,11 @@ export function commandRouter(control: JunctionControlService): Router {
     });
 
     if (result.status === 'REJECTED') {
+      const code = String(result.code);
+      if (!isErrorCode(code)) throw new Error(`Undocumented rejection code ${code}`);
       throw new HttpError(
         409,
-        String(result.code),
+        code,
         String(result.message) +
           (duplicate ? ' (replayed outcome of an earlier identical command)' : ''),
       );

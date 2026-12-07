@@ -14,11 +14,11 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Architecture (ARC)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| ARC-001 | REST transport layer | PDF | `backend/src/api/` (routes, validators, serializers, middleware); no business logic | I | 2 | AUTOMATED_TEST_VERIFIED — junction + health routes (Phase 2); further routes per phase |
+| ARC-001 | REST transport layer | PDF | `backend/src/api/` (routes, validators, serializers, middleware); no business logic | I (every route); A: `tests/architecture/api-contract.test.ts` | 2–9 | AUTOMATED_TEST_VERIFIED — junction, health, telemetry, history, controller, simulator and command routes |
 | ARC-002 | Framework-agnostic domain, testable without HTTP/browser | PDF | `src/domain/` (junction, safety, control): pure and deterministic; import rule + determinism rule (no clock, randomness or timers) | A: `tests/architecture/domain-boundaries.test.ts`; U; P | 1–3 | AUTOMATED_TEST_VERIFIED |
-| ARC-003 | Junction state + audit persist across restarts | PDF | PostgreSQL 17 + Prisma 7 (`junctions`, `junction_states`, `audit_logs`) | D (container recreate); R (Phase 8) | 2, 8 | IN_PROGRESS — persistence implemented and survives container recreation (Phase 2); crash recovery Phase 8 |
+| ARC-003 | Junction state + audit persist across restarts | PDF | PostgreSQL 17 + Prisma 7 (`junctions`, `junction_states`, `audit_logs`) | D (container recreate, first install from an empty volume); R: `tests/integration/recovery.test.ts`; crash drills | 2, 8, 9 | AUTOMATED_TEST_VERIFIED |
 | ARC-004 | Controller adapter simulating PLCs | PDF | `SignalController` port; `infrastructure/controller-adapter/simulated-controller.ts` (ED-058) | U: `tests/unit/infrastructure/simulated-controller.test.ts`; I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
-| ARC-005 | No hardcoded Junction A | PDF | Junction id always a parameter; `JUNCTION_A` named only in `prisma/seed.ts` | I, review | all | IN_PROGRESS — holds for Phase 2 code; re-checked every phase |
+| ARC-005 | No hardcoded Junction A | PDF | Junction id always a parameter; `JUNCTION_A` named only in `prisma/seed.ts` (and as an example value in API documentation schemas) | A: `tests/architecture/api-contract.test.ts` (whole-word scan of `src/`); I: `tests/integration/seed.test.ts` | all, 9 | AUTOMATED_TEST_VERIFIED |
 | ARC-006 | Modular monolith, backend/ + frontend/ | MI | Monorepo skeleton | review | 1 | IMPLEMENTED |
 | ARC-007 | MQTT transport | OPT | Not planned (needs approval) | – | – | NOT_STARTED |
 
@@ -28,7 +28,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | SAF-001 | NS and EW never GREEN simultaneously | PDF | Aspect enum (conflict unrepresentable) + kernel + report classifier (ED-001/002/040) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3 | AUTOMATED_TEST_VERIFIED — domain level; re-verified end-to-end with the controller (Phase 5) |
 | SAF-002 | GREEN→YELLOW(≥5s)→ALL_RED(≥2s)→GREEN | PDF | Transition graph + clearance holds in the kernel; holds measured from persisted ACK receipt | U, P; I: `tests/integration/controller.test.ts` (full persisted cycle, gaps asserted) | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SAF-003 | No direct GREEN→GREEN | PDF | Edge absent from graph (ED-041) | U: `tests/unit/domain/*`; P: `tests/property/safety-invariants.property.test.ts` | 3 | AUTOMATED_TEST_VERIFIED — domain level |
-| SAF-004 | Clients submit intents only | PDF | No colour-write endpoint | I, review | 4–7 | NOT_STARTED |
+| SAF-004 | Clients submit intents only | PDF | No endpoint accepts a signal colour, aspect or goal. Telemetry, operator commands and junction creation are intents; the controller's own `reported_signals` can only ever cause a fault (ED-076) | A: `tests/architecture/api-contract.test.ts` (scans every request schema in the OpenAPI document, with a check that the scan is not vacuous); no DELETE/PATCH endpoints | 4–7, 9 | AUTOMATED_TEST_VERIFIED |
 | SAF-005 | Separate desired_state and actual_state | PDF | goal / desired / actual persisted separately; `sync_status` written from `syncStatusOf` (ED-044, ED-056) | U, P; I: `tests/integration/controller.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SAF-006 | Divergence / timeout → DEGRADED / FAIL_SAFE | PDF | NACK, 3 s ACK timeout, OFFLINE, mismatching/conflicting report → DEGRADED + descent (ED-045) | U, P; I: `tests/integration/controller.test.ts`; C: `tests/concurrency/controller-feedback.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED |
 | SAF-007 | Clearance holds start at confirmed execution | MI | `actual_since` = ACK receipt (ED-004) | U, P; I: `tests/integration/controller.test.ts` | 3, 5 | AUTOMATED_TEST_VERIFIED |
@@ -81,13 +81,13 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 ## Concurrency (CON)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
 |---|---|---|---|---|---|---|
-| CON-001 | Events ms apart never corrupt state | PDF | Executor + transaction + conditional update + derived queues (ED-017, ED-051) | C: `tests/concurrency/telemetry-ingestion.test.ts`; mutation check | 4 | AUTOMATED_TEST_VERIFIED — for telemetry; controller/timers Phase 5 |
+| CON-001 | Events ms apart never corrupt state | PDF | Executor + transaction + conditional update + derived queues (ED-017, ED-051) | C: `tests/concurrency/*.test.ts` (telemetry, controller feedback, operator commands, scheduling burst); mutation check; load check (ED-078) | 4–9 | AUTOMATED_TEST_VERIFIED |
 | CON-002 | Strategy documented | PDF | README §1 | doc | 4 | IMPLEMENTED |
 | CON-003 | Junctions process independently | MI | Executor keyed by junction | U: `tests/unit/infrastructure/junction-executor.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | CON-004 | Telemetry, commands, acks, timers share protection | MI | `JunctionExecutor.run()` for telemetry, operator commands, controller feedback, timer ticks, simulator | C | 4–7 | AUTOMATED_TEST_VERIFIED |
 | CON-005 | No lost commands between commit and dispatch | MI | `controller_commands` as transactional outbox + periodic sweep (ED-056) | I: `tests/integration/controller.test.ts` (dispatch failure re-sent) | 5 | AUTOMATED_TEST_VERIFIED |
 | CON-006 | Single-instance scope documented | MI | README §1 (ED-052) | doc | 4 | IMPLEMENTED |
-| CON-007 | Real parallel HTTP tests | MI | Listening server + `fetch` + Promise.all | C: `tests/concurrency/telemetry-ingestion.test.ts`; `tests/concurrency/junction-creation.test.ts`; `npm run telemetry:burst` | 4–9 | IN_PROGRESS — telemetry and junction creation covered |
+| CON-007 | Real parallel HTTP tests | MI | Listening server + `fetch` + Promise.all | C: `tests/concurrency/telemetry-ingestion.test.ts`, `junction-creation.test.ts`, `controller-feedback.test.ts`, `operator-commands.test.ts`, `scheduling-burst.test.ts`; `npm run telemetry:burst` at 400 parallel requests and 3 junctions at once (ED-078) | 4–9 | AUTOMATED_TEST_VERIFIED |
 
 ## Controller simulation (CTL)
 | ID | Requirement | Src | Implementation | Tests | Phase | Status |
@@ -109,13 +109,13 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | JUN-001 | `POST /api/junctions` create/configure | PDF | ED-022, ED-031; CreateJunction use case; defaults + ranges; atomic junction + state + audit | U, I, C | 2 | AUTOMATED_TEST_VERIFIED |
 | JUN-002 | `GET /api/junctions`, `GET /api/junctions/:id` | MI | Summary list (byte-ordered ids) + snapshot read model (ED-033) | I | 2 | AUTOMATED_TEST_VERIFIED |
 | JUN-003 | Seed Junction A | MI | Idempotent `prisma/seed.ts` via CreateJunction; run by Compose `migrate` (ED-034) | I: `tests/integration/seed.test.ts`; D | 2 | AUTOMATED_TEST_VERIFIED |
-| JUN-004 | Per-junction isolation | PDF | Junction-keyed data and executor | C: `tests/concurrency/telemetry-ingestion.test.ts` | 4–8 | IN_PROGRESS — data and executor isolated; timers Phase 5 |
+| JUN-004 | Per-junction isolation | PDF | Junction-keyed data, executor, timers, outbox and recovery; background work bounded so one junction cannot starve others (ED-064) | U: `tests/unit/infrastructure/junction-executor.test.ts`, `timer-scheduler.test.ts`; C: `tests/concurrency/telemetry-ingestion.test.ts` (two junctions under load); load check with 3 junctions at once (ED-078) | 4–9 | AUTOMATED_TEST_VERIFIED |
 | AUD-001 | `GET /api/junctions/:id/history` | PDF | Keyset pagination on audit id (ED-054) | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-002 | Filter by event type, direction, mode | PDF | Query params + indexes | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-003 | Immutable audit log | PDF | ED-019: statement-level triggers reject UPDATE/DELETE/TRUNCATE on `audit_logs` (and `telemetry_events`, ED-055); no modify API | I: `tests/integration/audit-immutability.test.ts`, `telemetry.test.ts` | 2, 4 | AUTOMATED_TEST_VERIFIED |
 | AUD-004 | Audit survives restarts | PDF | PostgreSQL, append-only | R: `tests/integration/recovery.test.ts`; D (kill/start drill) | 8 | AUTOMATED_TEST_VERIFIED |
 | AUD-005 | Time range + pagination | MI | from (inclusive) / to (exclusive) / limit / cursor | I: `tests/integration/history.test.ts` | 4 | AUTOMATED_TEST_VERIFIED |
-| AUD-006 | Records explain why | MI | Telemetry audit details; every state-machine record (COMMAND_*, FAULT_DETECTED, MODE_CHANGED, GOAL_*, FEEDBACK_IGNORED) persisted with details | U; I | 3–8 | IN_PROGRESS — operator commands Phase 7 |
+| AUD-006 | Records explain why | MI | Telemetry audit details; every state-machine record (COMMAND_*, FAULT_DETECTED, MODE_CHANGED, GOAL_*, FEEDBACK_IGNORED) persisted with details | U; I: `tests/integration/telemetry.test.ts`, `controller.test.ts`, `scheduling.test.ts` (scores and reason in `GOAL_CHANGED`), `arbitration.test.ts` (actor `operator:<id>`), `recovery.test.ts` | 3–8 | AUTOMATED_TEST_VERIFIED — every record carries its actor and details; operator commands, scheduler decisions and recovery included |
 | REC-001 | Persist mode, queues, audit | PDF | junction_states, vehicles, audit_logs | R: `tests/integration/recovery.test.ts` (queues and audit after restart) | 2–8 | AUTOMATED_TEST_VERIFIED |
 | REC-002 | README: mid-transition crash design | PDF | README §3 (protocol + mid-transition table) | doc | 8 | IMPLEMENTED |
 | REC-003 | Persist desired/actual/pending/timestamps/expiry/dedup | MI | junction_states, controller_commands, operator_commands, telemetry_events | R | 3–8 | AUTOMATED_TEST_VERIFIED |
@@ -134,14 +134,14 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | API-007 | `POST /api/controller/ack` | PDF | – | I: `tests/integration/controller.test.ts` | 5 | AUTOMATED_TEST_VERIFIED |
 | API-008 | `GET /api/junctions/:id/history` | PDF | – | I | 4 | AUTOMATED_TEST_VERIFIED |
 | API-009 | Swagger UI `/api-docs`, JSON `/api-docs.json` from Zod | MI | `@asteasolutions/zod-to-openapi` (OpenAPI 3.1) from the validation schemas (ED-035) | I: `tests/integration/openapi.test.ts`; M | 2 | AUTOMATED_TEST_VERIFIED — Swagger UI "Try it out" also checked in a browser |
-| API-010 | Exported OpenAPI as API docs deliverable | PDF | `npm run openapi:export` → `docs/api/openapi.json`; drift test | I | 2, 14 | IN_PROGRESS — exported and kept in sync from Phase 2; final at submission |
-| API-011 | Consistent error envelope, no stack traces | MI | `{error:{code,message,details?,request_id}}`; 404/400/413/415/409/503/500 (ED-036) | U: `tests/unit/api/error-handling.test.ts`; I | 2 | AUTOMATED_TEST_VERIFIED |
-| DOC-001 | README: Architecture & Concurrency Strategy | PDF | README §1 | doc | 4+ | IN_PROGRESS — section present, planned design only |
-| DOC-002 | README: Scheduling & State Machine | PDF | README §2 | doc | 6+ | IN_PROGRESS — section present, planned design only |
-| DOC-003 | README: Crash Recovery Protocol | PDF | README §3 | doc | 8 | IN_PROGRESS — section present, planned design only |
-| DOC-004 | README: Assumptions / Questions / Requirement Issues | PDF | README §4 | doc | ongoing | IN_PROGRESS |
-| DOC-005 | README: Implementation Status & Next Steps | PDF | README §5 | doc | ongoing | IN_PROGRESS |
-| DOC-006 | README: AI / Tool Usage | PDF | README §6 | doc | ongoing | IN_PROGRESS |
+| API-010 | Exported OpenAPI as API docs deliverable | PDF | `npm run openapi:export` → `docs/api/openapi.json`; drift test | I: `tests/integration/openapi.test.ts` (drift); A: `tests/architecture/api-contract.test.ts` | 2, 14 | IN_PROGRESS — exported and in sync with the backend (0.7.0, all error codes documented as an enum); final export at submission |
+| API-011 | Consistent error envelope, no stack traces | MI | `{error:{code,message,details?,request_id}}`; 404/400/413/415/409/503/500 (ED-036) | U: `tests/unit/api/error-handling.test.ts`; I; A: `tests/architecture/api-contract.test.ts` (documented codes = `ERROR_CODES` = codes the source can produce, ED-076) | 2, 9 | AUTOMATED_TEST_VERIFIED |
+| DOC-001 | README: Architecture & Concurrency Strategy | PDF | README §1: layers, controller path, five concurrency layers, tests, load check, single-instance scope | doc, review | 4–9 | IMPLEMENTED — describes the implemented backend (accuracy pass in Phase 9) |
+| DOC-002 | README: Scheduling & State Machine | PDF | README §2: signal model, graph, kernel, state machine, scoring formula and rules, worked example, arbitration table | doc, review | 3–9 | IMPLEMENTED — describes the implemented backend (accuracy pass in Phase 9) |
+| DOC-003 | README: Crash Recovery Protocol | PDF | README §3: what survives, the recovery rule, mid-transition table, verification and drills | doc, review | 8, 9 | IMPLEMENTED |
+| DOC-004 | README: Assumptions / Questions / Requirement Issues | PDF | README §4 | doc | ongoing | IMPLEMENTED — backend assumptions complete; frontend assumptions added in later phases |
+| DOC-005 | README: Implementation Status & Next Steps | PDF | README §5 (status table, quality gate, known limitations, next steps) | doc | ongoing | IN_PROGRESS — current up to the backend gate; updated until submission |
+| DOC-006 | README: AI / Tool Usage | PDF | README §6 | doc | ongoing | IN_PROGRESS — updated until submission |
 | DOC-007 | Remaining items documented (partial submission) | PDF | README §5 | doc | 14 | NOT_STARTED |
 | DOC-008 | Requirements, decisions and progress documentation | MI | `docs/requirements.md`, `docs/engineering-decisions.md` (tracked); progress log kept locally by the owner | review | 1+ | IN_PROGRESS — maintained every phase |
 
@@ -155,7 +155,7 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | INF-005 | Separate `factory_traffic_test` DB + destructive-op guard | MI | Init SQL (Phase 1); `tests/support/test-database-guard.ts`: name must end in `_test`, differ from `DATABASE_URL`, and `current_database()` re-checked after connecting (ED-037) | U: `tests/unit/support/test-database-guard.test.ts`; I; manual run against dev URL aborted | 1, 2 | AUTOMATED_TEST_VERIFIED |
 | INF-006 | Non-root containers, graceful shutdown | MI | `USER node`, SIGTERM handler (HTTP close + database pool `$disconnect`), `init: true` | D | 1, 2 | IMPLEMENTED — Docker-verified (exit 0) |
 | INF-007 | Node 24 LTS consistent host/containers | MI | `.nvmrc`, `engines`, pinned image (ED-023) | review | 1 | IMPLEMENTED |
-| INF-008 | Exact pins + committed lockfiles, clean peers | MI | ED-025, ED-032 | `npm ls`, `npm audit` | 1, 2 | IMPLEMENTED — 0 audit findings (Phase 2) |
+| INF-008 | Exact pins + committed lockfiles, clean peers | MI | ED-025, ED-032, ED-075 | `npm ci`, `npm ls`, `npm audit` | 1, 2, 9 | IMPLEMENTED — clean `npm ci`, `npm ls` OK, 0 audit findings (Phase 9) |
 
 ## Frontend (UI)
 | ID | Requirement | Src | Phase | Status |

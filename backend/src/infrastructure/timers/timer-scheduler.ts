@@ -63,11 +63,6 @@ export class TimerScheduler implements Scheduler {
     this.oneOff.clear();
   }
 
-  /** Pending wake-up instants for a junction (diagnostics and tests). */
-  pendingWakeups(junctionId: string): number[] {
-    return [...(this.junctions.get(junctionId)?.due ?? [])].sort((a, b) => a - b);
-  }
-
   private arm(junctionId: string, entry: JunctionTimers): void {
     const earliest = Math.min(...entry.due);
     if (!Number.isFinite(earliest) || entry.armedFor === earliest) return;
