@@ -8,7 +8,7 @@ import type {
   SignalAspect,
   SyncStatus,
 } from '../../domain/junction/junction.js';
-import type { GoalAspect } from '../../domain/junction/aspects.js';
+import type { Axis, GoalAspect } from '../../domain/junction/aspects.js';
 import type { WaitingVehicle } from '../../domain/scheduling/scheduler.js';
 import type { GoalSource } from '../../domain/control/junction-control-state.js';
 
@@ -46,6 +46,13 @@ export interface JunctionRecord {
       readonly source: GoalSource;
       readonly since: Date;
     };
+    readonly emergencyAxis: Axis | null;
+    readonly manualOverride: {
+      readonly axis: Axis;
+      readonly expiresAt: Date;
+      readonly commandId: string;
+      readonly operatorId: string;
+    } | null;
     readonly pendingCommand: {
       readonly commandId: string;
       readonly target: SignalAspect;

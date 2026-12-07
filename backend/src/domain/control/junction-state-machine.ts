@@ -9,6 +9,7 @@ import type {
   GoalSource,
   Instant,
   JunctionControlState,
+  ManualOverride,
 } from './junction-control-state.js';
 import { nextStep } from './planner.js';
 
@@ -21,14 +22,26 @@ export interface TransitionContext {
 
 /** Why a requested change was refused (the application maps codes to HTTP responses). */
 export interface Rejection {
-  readonly code: 'JUNCTION_DEGRADED' | 'NOT_DEGRADED' | 'RECOVERY_PRECONDITIONS_NOT_MET';
+  readonly code:
+    | 'JUNCTION_DEGRADED'
+    | 'NOT_DEGRADED'
+    | 'RECOVERY_PRECONDITIONS_NOT_MET'
+    | 'EMERGENCY_ACTIVE'
+    | 'MANUAL_TRANSITION_IN_PROGRESS'
+    | 'MANUAL_OVERRIDE_ACTIVE';
   readonly message: string;
+  readonly details?: Readonly<Record<string, unknown>>;
 }
+
+/** What an operator command achieved (ED-014). */
+export type CommandOutcome =
+  'APPLIED' | 'REFRESHED' | 'NO_CHANGE' | 'FAULT_RESET' | 'OVERRIDE_CANCELLED';
 
 export interface TransitionResult {
   readonly state: JunctionControlState;
   readonly effects: readonly ControlEffect[];
   readonly rejection?: Rejection;
+  readonly outcome?: CommandOutcome;
 }
 
 export const FAULT_CODES = [
@@ -46,6 +59,7 @@ class Transition {
   private changed = false;
   readonly effects: ControlEffect[] = [];
   rejection: Rejection | undefined;
+  outcome: CommandOutcome | undefined;
 
   constructor(
     public state: JunctionControlState,
@@ -67,9 +81,12 @@ class Transition {
 
   result(): TransitionResult {
     const state = this.changed ? { ...this.state, revision: this.state.revision + 1 } : this.state;
-    return this.rejection === undefined
-      ? { state, effects: this.effects }
-      : { state, effects: this.effects, rejection: this.rejection };
+    return {
+      state,
+      effects: this.effects,
+      ...(this.rejection === undefined ? {} : { rejection: this.rejection }),
+      ...(this.outcome === undefined ? {} : { outcome: this.outcome }),
+    };
   }
 }
 
@@ -84,6 +101,7 @@ export function applyControlEvent(
   context: TransitionContext,
 ): TransitionResult {
   const t = new Transition(state, context);
+  expireManualOverride(t);
 
   switch (event.type) {
     case 'GOAL_REQUESTED':
@@ -100,6 +118,15 @@ export function applyControlEvent(
       break;
     case 'FAULT_RESET_REQUESTED':
       handleFaultReset(t, event.requestedBy);
+      break;
+    case 'EMERGENCY_UPDATE':
+      handleEmergencyUpdate(t, event.axis, event.count);
+      break;
+    case 'MANUAL_GREEN_REQUESTED':
+      handleManualGreen(t, event);
+      break;
+    case 'RETURN_TO_AUTOMATIC_REQUESTED':
+      handleReturnToAutomatic(t, event.operatorId);
       break;
   }
 
@@ -148,6 +175,23 @@ function requestGoal(
     t.record('GOAL_REJECTED', { goal, source, code: t.rejection.code });
     return;
   }
+  // Arbitration is enforced here too, not only by the callers (defence in depth). In EMERGENCY
+  // and MANUAL mode the goal belongs to the emergency axis / the operator's override: a goal
+  // request may only confirm that target, whatever source it claims.
+  const { emergencyAxis, manualOverride } = t.state;
+  if (t.state.mode === 'EMERGENCY' && (!emergencyAxis || goal !== greenFor(emergencyAxis))) {
+    t.rejection = { code: 'EMERGENCY_ACTIVE', message: 'An emergency vehicle has priority' };
+    t.record('GOAL_REJECTED', { goal, source, code: t.rejection.code });
+    return;
+  }
+  if (t.state.mode === 'MANUAL' && (!manualOverride || goal !== greenFor(manualOverride.axis))) {
+    t.rejection = {
+      code: 'MANUAL_OVERRIDE_ACTIVE',
+      message: 'An operator holds the junction in MANUAL mode',
+    };
+    t.record('GOAL_REJECTED', { goal, source, code: t.rejection.code });
+    return;
+  }
   setGoal(t, goal, source, reason, details);
 }
 
@@ -177,6 +221,16 @@ function enterFault(
     faultReason: fault,
   });
   t.record('FAULT_DETECTED', { fault, possible_aspects: [...possible], ...details });
+  // A fault cancels manual control; after a reset the operator must request it again (ED-066).
+  const manual = t.state.manualOverride;
+  if (manual) {
+    t.update({ manualOverride: null });
+    t.record('MANUAL_OVERRIDE_ENDED', {
+      axis: manual.axis,
+      command_id: manual.commandId,
+      reason: 'FAULT',
+    });
+  }
   setMode(t, 'DEGRADED', fault);
   setGoal(t, 'ALL_RED', 'FAIL_SAFE', fault);
 }
@@ -319,6 +373,172 @@ function handleFaultReset(t: Transition, requestedBy: string): void {
   t.record('FAULT_CLEARED', { requested_by: requestedBy, fault });
   setMode(t, 'AUTOMATIC', 'FAULT_RESET');
   setGoal(t, 'ALL_RED', 'RECOVERY', 'fault reset');
+  t.outcome = 'FAULT_RESET';
+  // An emergency flagged during the fault is served as soon as the fault is cleared (EMG-005).
+  const emergency = t.state.emergencyAxis;
+  if (emergency) {
+    setMode(t, 'EMERGENCY', 'EMERGENCY_VEHICLE');
+    setGoal(t, greenFor(emergency), 'EMERGENCY', 'emergency vehicle waiting after fault reset');
+  }
+}
+
+/** Manual overrides expire on any event at or after their deadline, also during EMERGENCY. */
+function expireManualOverride(t: Transition): void {
+  const manual = t.state.manualOverride;
+  if (!manual || t.now < manual.expiresAt) return;
+  t.update({ manualOverride: null });
+  t.record('MANUAL_OVERRIDE_ENDED', {
+    axis: manual.axis,
+    command_id: manual.commandId,
+    reason: 'EXPIRED',
+    expires_at: manual.expiresAt,
+  });
+  if (t.state.mode === 'MANUAL') setMode(t, 'AUTOMATIC', 'MANUAL_EXPIRED');
+}
+
+/**
+ * Emergency preemption (ED-013): the oldest waiting emergency vehicle's axis becomes the goal
+ * at once (minimum green is not honoured; clearance always is, through the kernel). Faults
+ * win: in DEGRADED the emergency is only recorded. When the last emergency clears, a still
+ * valid manual override resumes, otherwise AUTOMATIC.
+ */
+function handleEmergencyUpdate(t: Transition, axis: Axis | null, count: number): void {
+  if (t.state.emergencyAxis === axis) return;
+  const previous = t.state.emergencyAxis;
+  t.update({ emergencyAxis: axis });
+
+  if (t.state.mode === 'DEGRADED') {
+    if (axis) t.record('EMERGENCY_DURING_FAULT', { axis, count, fault: t.state.faultReason });
+    return;
+  }
+
+  if (axis) {
+    t.record('EMERGENCY_DETECTED', { axis, count, previous_axis: previous });
+    setMode(t, 'EMERGENCY', 'EMERGENCY_VEHICLE');
+    setGoal(t, greenFor(axis), 'EMERGENCY', 'emergency vehicle', { axis, count });
+    return;
+  }
+
+  t.record('EMERGENCY_CLEARED', { previous_axis: previous });
+  if (t.state.mode !== 'EMERGENCY') return;
+  const manual = t.state.manualOverride;
+  if (manual) {
+    setMode(t, 'MANUAL', 'EMERGENCY_CLEARED');
+    setGoal(t, greenFor(manual.axis), 'MANUAL', 'manual override resumed after emergency');
+  } else {
+    setMode(t, 'AUTOMATIC', 'EMERGENCY_CLEARED');
+  }
+}
+
+function rejectManual(t: Transition, rejection: Rejection, axis: Axis): void {
+  t.rejection = rejection;
+  t.record('MANUAL_OVERRIDE_REJECTED', { axis, code: rejection.code });
+}
+
+/** MANUAL_GREEN_REQUEST (ED-014). */
+function handleManualGreen(
+  t: Transition,
+  event: Extract<ControlEvent, { type: 'MANUAL_GREEN_REQUESTED' }>,
+): void {
+  const { mode, manualOverride: current } = t.state;
+  if (mode === 'DEGRADED') {
+    rejectManual(
+      t,
+      { code: 'JUNCTION_DEGRADED', message: 'The junction is degraded; reset the fault first' },
+      event.axis,
+    );
+    return;
+  }
+  if (mode === 'EMERGENCY') {
+    rejectManual(
+      t,
+      { code: 'EMERGENCY_ACTIVE', message: 'An emergency vehicle has priority' },
+      event.axis,
+    );
+    return;
+  }
+
+  const expiresAt = t.now + event.durationMs;
+  const override: ManualOverride = {
+    axis: event.axis,
+    expiresAt,
+    commandId: event.commandId,
+    operatorId: event.operatorId,
+  };
+
+  if (mode === 'MANUAL' && current) {
+    if (current.axis === event.axis) {
+      t.update({ manualOverride: override });
+      t.record('MANUAL_OVERRIDE_REFRESHED', {
+        axis: event.axis,
+        expires_at: expiresAt,
+        operator_id: event.operatorId,
+      });
+      t.effects.push({ type: 'SCHEDULE_WAKEUP', at: expiresAt, reason: 'MANUAL_EXPIRY' });
+      t.outcome = 'REFRESHED';
+      return;
+    }
+    const transitioning =
+      t.state.pendingCommand !== null || t.state.actualAspect !== t.state.goal.aspect;
+    if (transitioning) {
+      rejectManual(
+        t,
+        {
+          code: 'MANUAL_TRANSITION_IN_PROGRESS',
+          message: 'A manual change to the other axis is still in progress',
+          details: { current_axis: current.axis },
+        },
+        event.axis,
+      );
+      return;
+    }
+  }
+
+  t.update({ manualOverride: override });
+  t.record('MANUAL_OVERRIDE_STARTED', {
+    axis: event.axis,
+    expires_at: expiresAt,
+    operator_id: event.operatorId,
+    command_id: event.commandId,
+    ...(event.reason === undefined ? {} : { reason: event.reason }),
+  });
+  setMode(t, 'MANUAL', 'OPERATOR');
+  setGoal(t, greenFor(event.axis), 'MANUAL', event.reason ?? 'manual green request');
+  t.effects.push({ type: 'SCHEDULE_WAKEUP', at: expiresAt, reason: 'MANUAL_EXPIRY' });
+  t.outcome = 'APPLIED';
+}
+
+/** RETURN_TO_AUTOMATIC (ED-014, ED-016). */
+function handleReturnToAutomatic(t: Transition, operatorId: string): void {
+  const { mode, manualOverride } = t.state;
+  if (mode === 'DEGRADED') {
+    handleFaultReset(t, operatorId);
+    return;
+  }
+  if (mode === 'MANUAL') {
+    t.update({ manualOverride: null });
+    if (manualOverride) {
+      t.record('MANUAL_OVERRIDE_ENDED', {
+        axis: manualOverride.axis,
+        reason: 'OPERATOR',
+        operator_id: operatorId,
+      });
+    }
+    setMode(t, 'AUTOMATIC', 'OPERATOR');
+    t.outcome = 'APPLIED';
+    return;
+  }
+  if (mode === 'EMERGENCY' && manualOverride) {
+    t.update({ manualOverride: null });
+    t.record('MANUAL_OVERRIDE_ENDED', {
+      axis: manualOverride.axis,
+      reason: 'CANCELLED_DURING_EMERGENCY',
+      operator_id: operatorId,
+    });
+    t.outcome = 'OVERRIDE_CANCELLED';
+    return;
+  }
+  t.outcome = 'NO_CHANGE';
 }
 
 /**

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Factory Floor Traffic & Bay Interlock System API",
-    "version": "0.5.0",
+    "version": "0.7.0",
     "description": "Event-driven signal control for internal factory junctions. Clients submit intents and telemetry only; the backend decides signal phases and enforces safety interlocks. Every error uses the ErrorResponse envelope."
   },
   "tags": [
@@ -21,6 +21,10 @@
     {
       "name": "Audit",
       "description": "Append-only history"
+    },
+    {
+      "name": "Operator",
+      "description": "Manual override and fault reset"
     },
     {
       "name": "Controller",
@@ -374,6 +378,12 @@
             ],
             "description": "Command awaiting controller confirmation (at most one)"
           },
+          "emergency": {
+            "$ref": "#/components/schemas/EmergencyState"
+          },
+          "manual_override": {
+            "$ref": "#/components/schemas/ManualOverride"
+          },
           "controller_status": {
             "type": "string",
             "enum": [
@@ -432,6 +442,8 @@
           "actual",
           "goal",
           "pending_command",
+          "emergency",
+          "manual_override",
           "controller_status",
           "sync_status",
           "queues",
@@ -513,6 +525,72 @@
           "WEST"
         ],
         "description": "Per-direction colours derived from the aspect"
+      },
+      "EmergencyState": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "axis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "NS",
+              "EW",
+              null
+            ],
+            "description": "Axis of the oldest waiting emergency vehicle (served first, ED-013)"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "active",
+          "axis",
+          "count"
+        ]
+      },
+      "ManualOverride": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "axis": {
+            "type": "string",
+            "enum": [
+              "NS",
+              "EW"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T20:00:00.000Z"
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "operator_id": {
+            "type": "string"
+          },
+          "suspended": {
+            "type": "boolean",
+            "description": "true while an emergency has priority"
+          }
+        },
+        "required": [
+          "axis",
+          "expires_at",
+          "command_id",
+          "operator_id",
+          "suspended"
+        ]
       },
       "Queues": {
         "type": "object",
@@ -1206,6 +1284,181 @@
         "example": {
           "mode": "MANUAL_ACK"
         }
+      },
+      "OperatorCommandResponse": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "junction_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "MANUAL_GREEN_REQUEST",
+              "RETURN_TO_AUTOMATIC"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "APPLIED",
+              "REFRESHED",
+              "NO_CHANGE",
+              "FAULT_RESET",
+              "OVERRIDE_CANCELLED"
+            ],
+            "description": "What the command achieved"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "AUTOMATIC",
+              "MANUAL",
+              "EMERGENCY",
+              "DEGRADED"
+            ]
+          },
+          "goal": {
+            "type": "string",
+            "enum": [
+              "ALL_RED",
+              "NS_GREEN",
+              "EW_GREEN"
+            ]
+          },
+          "manual_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "true when this command_id was already processed"
+          }
+        },
+        "required": [
+          "command_id",
+          "junction_id",
+          "type",
+          "outcome",
+          "mode",
+          "goal",
+          "manual_expires_at",
+          "duplicate"
+        ]
+      },
+      "OperatorCommandRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ManualGreenRequest"
+          },
+          {
+            "$ref": "#/components/schemas/ReturnToAutomatic"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "MANUAL_GREEN_REQUEST": "#/components/schemas/ManualGreenRequest",
+            "RETURN_TO_AUTOMATIC": "#/components/schemas/ReturnToAutomatic"
+          }
+        },
+        "example": {
+          "command_id": "op-0001",
+          "type": "MANUAL_GREEN_REQUEST",
+          "direction": "NORTH",
+          "duration_seconds": 120,
+          "operator_id": "operator-1",
+          "reason": "Crane lift on the north corridor"
+        }
+      },
+      "ManualGreenRequest": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Unique id of this command; resending it is idempotent"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "MANUAL_GREEN_REQUEST"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "NORTH",
+              "SOUTH",
+              "EAST",
+              "WEST"
+            ],
+            "description": "Its axis (NS or EW) is held green"
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 900,
+            "default": 120,
+            "description": "How long the override lasts (10-900 s, default 120)"
+          },
+          "operator_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:@-]{1,64}$",
+            "description": "Who issued the command (audit only; no authentication, ED-021)"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "direction",
+          "operator_id"
+        ],
+        "additionalProperties": false
+      },
+      "ReturnToAutomatic": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "description": "Unique id of this command; resending it is idempotent"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "RETURN_TO_AUTOMATIC"
+            ]
+          },
+          "operator_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:@-]{1,64}$",
+            "description": "Who issued the command (audit only; no authentication, ED-021)"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "operator_id"
+        ],
+        "additionalProperties": false,
+        "description": "MANUAL -> AUTOMATIC; AUTOMATIC -> no change; EMERGENCY -> cancels a suspended manual override; DEGRADED -> fault reset (needs controller ONLINE, ALL_RED confirmed, nothing pending)"
       }
     },
     "parameters": {}
@@ -2104,6 +2357,127 @@
                   "error": {
                     "code": "JUNCTION_NOT_FOUND",
                     "message": "Junction JUNCTION_Z was not found",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/junctions/{junctionId}/commands": {
+      "post": {
+        "tags": [
+          "Operator"
+        ],
+        "summary": "Operator command: MANUAL_GREEN_REQUEST or RETURN_TO_AUTOMATIC",
+        "description": "Intents only: the safety kernel still enforces yellow >= 5 s and all-red >= 2 s. MANUAL_GREEN_REQUEST holds an axis green for duration_seconds (re-sending the same axis refreshes the expiry). Rejected with 409 EMERGENCY_ACTIVE, JUNCTION_DEGRADED or MANUAL_TRANSITION_IN_PROGRESS. RETURN_TO_AUTOMATIC ends manual control, cancels a suspended override during an emergency, or resets a fault (409 RECOVERY_PRECONDITIONS_NOT_MET until the controller is ONLINE and ALL_RED is confirmed). Idempotent by command_id.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{2,32}$",
+              "description": "Readable, immutable junction code (ED-022)",
+              "example": "JUNCTION_B"
+            },
+            "required": true,
+            "description": "Readable, immutable junction code (ED-022)",
+            "name": "junctionId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorCommandRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Command accepted (or an identical command replayed)",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request correlation id (echoes a valid incoming X-Request-Id)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorCommandResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request validation failed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Junction JUNCTION_Z was not found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "JUNCTION_NOT_FOUND",
+                    "message": "Junction JUNCTION_Z was not found",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An emergency vehicle has priority",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "EMERGENCY_ACTIVE",
+                    "message": "An emergency vehicle has priority",
+                    "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is temporarily unavailable; retry later",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "The database is temporarily unavailable; retry later",
                     "request_id": "0f8e4c1a-6c2b-4f7e-9d55-2b1f1f2a9c3d"
                   }
                 },

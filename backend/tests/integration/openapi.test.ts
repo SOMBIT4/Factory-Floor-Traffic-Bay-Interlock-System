@@ -39,6 +39,7 @@ describe('OpenAPI / Swagger (API-009)', () => {
       'POST /api/controller/ack',
       'GET /api/controller/simulator/{junctionId}',
       'PUT /api/controller/simulator/{junctionId}',
+      'POST /api/junctions/{junctionId}/commands',
     ]);
   });
 

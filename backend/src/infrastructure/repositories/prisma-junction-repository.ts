@@ -185,6 +185,16 @@ function toRecord(
         source: state.goalSource,
         since: state.goalSince,
       },
+      emergencyAxis: state.emergencyAxis,
+      manualOverride:
+        state.manualAxis && state.manualExpiresAt && state.manualCommandId && state.manualOperatorId
+          ? {
+              axis: state.manualAxis,
+              expiresAt: state.manualExpiresAt,
+              commandId: state.manualCommandId,
+              operatorId: state.manualOperatorId,
+            }
+          : null,
       pendingCommand: pending
         ? {
             commandId: pending.commandId,

@@ -8,6 +8,7 @@ import {
   controllerRouter,
   type ControllerRouteDependencies,
 } from './api/routes/controller.routes.js';
+import { commandRouter } from './api/routes/command.routes.js';
 import { docsRouter } from './api/routes/docs.routes.js';
 import { healthRouter } from './api/routes/health.routes.js';
 import { historyRouter } from './api/routes/history.routes.js';
@@ -64,6 +65,7 @@ export function createApp(deps: AppDependencies): Express {
   app.use('/api', healthRouter(deps.readinessProbes));
   app.use('/api/junctions', junctionRouter(deps.junctions));
   app.use('/api/junctions', historyRouter(deps.junctionHistory));
+  app.use('/api/junctions', commandRouter(deps.controller.control));
   app.use('/api/telemetry', telemetryRouter(deps.ingestTelemetry));
   app.use('/api/controller', controllerRouter(deps.controller));
 

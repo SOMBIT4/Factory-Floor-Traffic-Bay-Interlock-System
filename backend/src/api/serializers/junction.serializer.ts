@@ -38,6 +38,23 @@ export function toJunctionSnapshot(junction: JunctionRecord, serverTime: Date): 
           ack_deadline: state.pendingCommand.ackDeadline.toISOString(),
         }
       : null,
+    emergency: {
+      active: state.emergencyAxis !== null,
+      axis: state.emergencyAxis,
+      count: DIRECTIONS.reduce(
+        (sum, direction) => sum + junction.queues[direction].emergencyCount,
+        0,
+      ),
+    },
+    manual_override: state.manualOverride
+      ? {
+          axis: state.manualOverride.axis,
+          expires_at: state.manualOverride.expiresAt.toISOString(),
+          command_id: state.manualOverride.commandId,
+          operator_id: state.manualOverride.operatorId,
+          suspended: state.mode === 'EMERGENCY',
+        }
+      : null,
     controller_status: state.controllerStatus,
     sync_status: state.syncStatus,
     queues: toQueues(junction),

@@ -39,6 +39,14 @@ export interface PendingCommand {
   readonly ackDeadline: Instant;
 }
 
+/** An operator's manual green (ED-014). Its expiry keeps running during an emergency (ED-013). */
+export interface ManualOverride {
+  readonly axis: Axis;
+  readonly expiresAt: Instant;
+  readonly commandId: string;
+  readonly operatorId: string;
+}
+
 export interface ControlPolicy {
   /** A command not confirmed within this time is a fault (ED-015). */
   readonly ackTimeoutMs: number;
@@ -71,6 +79,10 @@ export interface JunctionControlState {
   readonly controllerStatus: ControllerStatus;
   readonly pendingCommand: PendingCommand | null;
   readonly faultReason: string | null;
+  /** Axis of the oldest waiting emergency vehicle (FIFO, ED-013), or null. */
+  readonly emergencyAxis: Axis | null;
+  /** Active (or, during EMERGENCY, suspended) manual override, or null. */
+  readonly manualOverride: ManualOverride | null;
   /** Incremented on every state change (optimistic concurrency, ED-017). */
   readonly revision: number;
 }
@@ -104,6 +116,8 @@ export function createControlState({
     controllerStatus: INITIAL_JUNCTION_STATE.controllerStatus,
     pendingCommand: null,
     faultReason: null,
+    emergencyAxis: null,
+    manualOverride: null,
     revision: 0,
   };
 }

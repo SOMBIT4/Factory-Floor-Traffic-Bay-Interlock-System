@@ -93,6 +93,15 @@ export class CommandJunctionMismatchError extends ApplicationError {
   }
 }
 
+/** The same operator command_id was already used for a different command (MAN-006, HTTP 409). */
+export class CommandIdConflictError extends ApplicationError {
+  readonly code = 'COMMAND_ID_CONFLICT';
+
+  constructor(readonly commandId: string) {
+    super(`Command ${commandId} was already submitted with a different payload`);
+  }
+}
+
 /** The same event_id was already used for a different payload (ED-009, HTTP 409). */
 export class EventIdConflictError extends ApplicationError {
   readonly code = 'EVENT_ID_CONFLICT';

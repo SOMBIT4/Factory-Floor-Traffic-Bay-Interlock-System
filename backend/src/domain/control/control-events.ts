@@ -1,4 +1,4 @@
-import type { GoalAspect } from '../junction/aspects.js';
+import type { Axis, GoalAspect } from '../junction/aspects.js';
 import type { ReportedSignals } from '../junction/reported-signals.js';
 import type { GoalSource } from './junction-control-state.js';
 
@@ -26,6 +26,19 @@ export type ControlEvent =
   /** Controller connectivity change. */
   | { readonly type: 'CONTROLLER_STATUS'; readonly status: 'ONLINE' | 'OFFLINE' }
   /** Operator asks to leave DEGRADED (ED-016). */
-  | { readonly type: 'FAULT_RESET_REQUESTED'; readonly requestedBy: string };
+  | { readonly type: 'FAULT_RESET_REQUESTED'; readonly requestedBy: string }
+  /** The oldest waiting emergency vehicle's axis changed (null: none left). ED-013. */
+  | { readonly type: 'EMERGENCY_UPDATE'; readonly axis: Axis | null; readonly count: number }
+  /** Operator holds an axis green for a duration (ED-014). */
+  | {
+      readonly type: 'MANUAL_GREEN_REQUESTED';
+      readonly axis: Axis;
+      readonly durationMs: number;
+      readonly commandId: string;
+      readonly operatorId: string;
+      readonly reason?: string;
+    }
+  /** Operator ends manual control, cancels a suspended override, or resets a fault (ED-014). */
+  | { readonly type: 'RETURN_TO_AUTOMATIC_REQUESTED'; readonly operatorId: string };
 
 export type ControlEventType = ControlEvent['type'];

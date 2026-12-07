@@ -46,6 +46,8 @@ class FakeJunctionRepository implements JunctionRepository {
         updatedAt: now,
         goal: { aspect: 'ALL_RED', source: 'INITIALIZATION', since: now },
         pendingCommand: null,
+        emergencyAxis: null,
+        manualOverride: null,
       },
     });
   }

@@ -197,6 +197,25 @@ export const JunctionSnapshotSchema = z
       })
       .nullable()
       .meta({ description: 'Command awaiting controller confirmation (at most one)' }),
+    emergency: z
+      .object({
+        active: z.boolean(),
+        axis: z.enum(['NS', 'EW']).nullable().meta({
+          description: 'Axis of the oldest waiting emergency vehicle (served first, ED-013)',
+        }),
+        count: z.number().int().min(0),
+      })
+      .meta({ id: 'EmergencyState' }),
+    manual_override: z
+      .object({
+        axis: z.enum(['NS', 'EW']),
+        expires_at: IsoTimestamp,
+        command_id: z.string(),
+        operator_id: z.string(),
+        suspended: z.boolean().meta({ description: 'true while an emergency has priority' }),
+      })
+      .nullable()
+      .meta({ id: 'ManualOverride' }),
     controller_status: z.enum(CONTROLLER_STATUSES),
     sync_status: z.enum(SYNC_STATUSES),
     queues: QueuesSchema,
