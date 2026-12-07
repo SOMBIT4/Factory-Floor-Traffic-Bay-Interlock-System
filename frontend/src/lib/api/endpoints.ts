@@ -1,6 +1,14 @@
 import { apiFetch } from './client';
 import {
+  ControllerAckResponseSchema,
   CreatedJunctionSchema,
+  OperatorCommandResponseSchema,
+  SimulatorStateSchema,
+  TelemetryEventResponseSchema,
+  type ControllerAckRequest,
+  type OperatorCommandRequest,
+  type SimulatorUpdate,
+  type TelemetryEventRequest,
   HealthResponseSchema,
   JunctionListResponseSchema,
   JunctionSnapshotSchema,
@@ -24,4 +32,42 @@ export function getJunctionSnapshot(junctionId: string, signal?: AbortSignal) {
   return apiFetch(`/api/junctions/${encodeURIComponent(junctionId)}`, JunctionSnapshotSchema, {
     signal,
   });
+}
+
+export function sendTelemetry(request: TelemetryEventRequest) {
+  return apiFetch('/api/telemetry/events', TelemetryEventResponseSchema, {
+    method: 'POST',
+    body: request,
+  });
+}
+
+export function sendOperatorCommand(junctionId: string, request: OperatorCommandRequest) {
+  return apiFetch(
+    `/api/junctions/${encodeURIComponent(junctionId)}/commands`,
+    OperatorCommandResponseSchema,
+    { method: 'POST', body: request },
+  );
+}
+
+export function sendControllerFeedback(request: ControllerAckRequest) {
+  return apiFetch('/api/controller/ack', ControllerAckResponseSchema, {
+    method: 'POST',
+    body: request,
+  });
+}
+
+export function getSimulator(junctionId: string, signal?: AbortSignal) {
+  return apiFetch(
+    `/api/controller/simulator/${encodeURIComponent(junctionId)}`,
+    SimulatorStateSchema,
+    { signal },
+  );
+}
+
+export function updateSimulator(junctionId: string, update: SimulatorUpdate) {
+  return apiFetch(
+    `/api/controller/simulator/${encodeURIComponent(junctionId)}`,
+    SimulatorStateSchema,
+    { method: 'PUT', body: update },
+  );
 }

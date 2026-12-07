@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { ReactNode } from 'react';
 
 import { ErrorBanner } from '@/components/console/error-banner';
+import { ConsoleControls } from '@/components/controls/console-controls';
 import {
   ASPECT_LABELS,
   COLOUR_LABELS,
@@ -27,14 +28,15 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { isApiError } from '@/lib/api/client';
-import { useJunctionSnapshot } from '@/lib/api/hooks';
+import { useJunctionSnapshot, useSimulator } from '@/lib/api/hooks';
 import { DIRECTIONS, type JunctionSnapshot, type SignalColour } from '@/lib/api/schemas';
 import { formatDuration, useServerNow } from '@/lib/server-clock';
 import { cn } from '@/lib/utils';
 
 /** Live view of one junction, polled every second (UI-002..006). */
 export function JunctionLiveView({ junctionId }: { junctionId: string }) {
-  const query = useJunctionSnapshot(junctionId);
+  const simulator = useSimulator(junctionId);
+  const query = useJunctionSnapshot(junctionId, simulator.data?.mode === 'MANUAL_ACK');
 
   if (query.isPending) return <LiveViewSkeleton />;
   if (!query.data) {
@@ -142,6 +144,8 @@ export function LiveView({
           <SchedulingPanel snapshot={snapshot} greenElapsedMs={greenElapsedMs} />
         </div>
       </div>
+
+      <ConsoleControls snapshot={snapshot} serverNow={serverNow} />
     </div>
   );
 }

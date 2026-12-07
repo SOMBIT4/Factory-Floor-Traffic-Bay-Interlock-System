@@ -1076,3 +1076,70 @@ necessary assumption.
   - a backend outage → the whole view faded and marked out of date;
   - phone width with no horizontal overflow.
 - **Requirements:** UI-015, UI-016.
+
+## Q. Phase 12 implementation decisions (operator controls and stress test)
+
+### ED-089 The console remembers the vehicles it sent (no new backend endpoint)
+- The API has no "list waiting vehicles" endpoint, but a clearance needs the vehicle id. The
+  console stores the vehicles it reported as arrived, per junction, in `localStorage`. The
+  stored data is validated with Zod and shared across tabs. Each vehicle gets a **Clear**
+  button, and there is **Clear all**.
+- Vehicles sent from elsewhere (Swagger, scripts) can be cleared by id. That clearance uses the
+  current epoch second as its `sequence_no`, so it is newer than anything a test client sent.
+  It uses the selected approach and type; the backend accepts a mismatch and audits it
+  (ED-050).
+- **Alternative rejected:** a read-only `GET /api/junctions/:id/vehicles`. It would change the
+  backend after its approved quality gate.
+- **Requirements:** UI-007.
+
+### ED-090 Controls send intents; the backend stays the authority
+- Each action gets a fresh UUID as its `event_id` / `command_id` and is never retried
+  automatically. Arrivals use `sequence_no` 1 and clearances 2.
+- Device timestamps come from the backend's clock (`server_time` plus the time elapsed since),
+  so a PC clock running ahead cannot trip the "60 s in the future" rule.
+- Nothing the backend decides is pre-blocked: a manual request during an emergency is sent and
+  its 409 `EMERGENCY_ACTIVE` is explained in plain words. Only inapplicable actions are disabled,
+  such as ACK with no pending command, auto-acknowledge mode, or an invalid duration or
+  operator id.
+- After every action, the snapshot, simulator and junction-list queries are refreshed
+  immediately.
+- **Requirements:** UI-007, UI-008, UI-009, UI-010, SAF-004.
+
+### ED-091 Problems found in live testing and fixed
+- **Manual acknowledgement was too slow to see:** with 1 s polling, a pending command first
+  appeared with only 1.5–1.9 s of its 3 s deadline left. While the simulator is in manual
+  acknowledge, the snapshot is now polled every 250 ms; commands appear with 2.7–2.8 s left
+  (measured).
+- **Stale result lines:** "Armed: misreport…" stayed visible after the failure had fired.
+  Result lines now fade after 6 s, and refusals and errors after 12 s.
+- **A Phase 11 test assumption:** "Automatic mode" now also appears as a panel section title,
+  so the test targets the badge.
+- **Requirements:** UI-010, UI-015.
+
+### ED-092 The concurrent stress test
+- **One click builds five requests** and starts them in the same tick, before awaiting any
+  (`fireConcurrently`):
+  - a truck from North;
+  - an emergency vehicle from East;
+  - a manual North–South override;
+  - the truck's event again (same `event_id`);
+  - a forklift from West.
+
+  A unit test proves that all five are in flight before any of them has answered.
+- **Verdict (`evaluateStress`):**
+  - the duplicate counted once;
+  - the queue grew by exactly 3;
+  - the emergency won over the manual request, in either order: refused with
+    `EMERGENCY_ACTIVE`, or applied first and then suspended. A junction already in fail-safe
+    must refuse the manual request and hold the emergency;
+  - the goal is the oldest emergency's axis;
+  - over 10 s of 0.5 s sampling, no conflicting signals and only legal confirmed-aspect steps
+    (green → yellow → all-red → green). Yellow (≥ 5 s) and all-red (≥ 2 s) last longer than
+    the sampling interval, so a skipped step would be visible.
+- The order the backend processes the requests in varies; the verdict reports which safe order
+  happened and never assumes one.
+- **Live results (production build, `UI_TEST_E`):** two runs passed every check. All five
+  requests started within 1.1–1.3 ms of each other. In both runs the manual request was
+  processed first and then suspended. The other order is covered by unit tests. One run showed
+  the "redirected, never interrupted" rule: EW_GREEN → EW_YELLOW → ALL_RED → EW_GREEN.
+- **Requirements:** UI-011, CON-001, SAF-010.

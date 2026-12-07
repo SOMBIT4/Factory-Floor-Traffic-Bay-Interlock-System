@@ -207,3 +207,109 @@ export const JunctionSnapshotSchema = z.object({
   server_time: IsoTimestamp,
 });
 export type JunctionSnapshot = z.infer<typeof JunctionSnapshotSchema>;
+
+/* ---------------------------------------------------------------------------------------------
+ * Write side: telemetry, operator commands, controller feedback, simulated controller.
+ * ------------------------------------------------------------------------------------------- */
+
+export const VEHICLE_TYPES = ['EMERGENCY', 'TRUCK', 'FORKLIFT', 'EMPLOYEE_VEHICLE'] as const;
+export type VehicleType = (typeof VEHICLE_TYPES)[number];
+export const TELEMETRY_EVENT_TYPES = ['VEHICLE_ARRIVED', 'VEHICLE_CLEARED'] as const;
+export type TelemetryEventType = (typeof TELEMETRY_EVENT_TYPES)[number];
+
+export interface TelemetryEventRequest {
+  event_id: string;
+  event_type: TelemetryEventType;
+  junction_id: string;
+  vehicle_id: string;
+  vehicle_type: VehicleType;
+  direction: Direction;
+  sequence_no: number;
+  timestamp: string;
+}
+
+export const TelemetryEventResponseSchema = z.object({
+  event_id: z.string(),
+  junction_id: z.string(),
+  vehicle_id: z.string(),
+  event_type: z.enum(TELEMETRY_EVENT_TYPES),
+  outcome: z.enum([
+    'ARRIVAL_RECORDED',
+    'CLEARANCE_RECORDED',
+    'CLEARED_WITHOUT_ARRIVAL',
+    'ALREADY_ACTIVE',
+    'ALREADY_CLEARED',
+    'IGNORED_STALE',
+    'VEHICLE_STATE_CONFLICT',
+  ]),
+  duplicate: z.boolean(),
+  received_at: IsoTimestamp,
+});
+export type TelemetryEventResponse = z.infer<typeof TelemetryEventResponseSchema>;
+
+export type OperatorCommandRequest =
+  | {
+      command_id: string;
+      type: 'MANUAL_GREEN_REQUEST';
+      direction: Direction;
+      duration_seconds: number;
+      operator_id: string;
+    }
+  | { command_id: string; type: 'RETURN_TO_AUTOMATIC'; operator_id: string; reason?: string };
+
+export const OperatorCommandResponseSchema = z.object({
+  command_id: z.string(),
+  junction_id: z.string(),
+  type: z.enum(['MANUAL_GREEN_REQUEST', 'RETURN_TO_AUTOMATIC']),
+  outcome: z.enum(['APPLIED', 'REFRESHED', 'NO_CHANGE', 'FAULT_RESET', 'OVERRIDE_CANCELLED']),
+  mode: z.enum(OPERATING_MODES),
+  goal: z.enum(GOAL_ASPECTS),
+  manual_expires_at: IsoTimestamp.nullable(),
+  duplicate: z.boolean(),
+});
+export type OperatorCommandResponse = z.infer<typeof OperatorCommandResponseSchema>;
+
+export interface ControllerAckRequest {
+  junction_id: string;
+  command_id?: string;
+  status: 'ACK' | 'NACK' | 'OFFLINE' | 'ONLINE';
+  reason?: string;
+}
+
+export const ControllerAckResponseSchema = z.object({
+  junction_id: z.string(),
+  command_id: z.string().nullable(),
+  status: z.enum(['ACK', 'NACK', 'OFFLINE', 'ONLINE']),
+  result: z.enum(['APPLIED', 'DUPLICATE', 'IGNORED_LATE', 'IGNORED_STALE', 'SCHEDULED']),
+  apply_at: IsoTimestamp.optional(),
+});
+export type ControllerAckResponse = z.infer<typeof ControllerAckResponseSchema>;
+
+export const SIMULATOR_MODES = ['AUTO_ACK', 'MANUAL_ACK'] as const;
+export const SIMULATOR_RESPONSES = ['ACK', 'NACK', 'NO_RESPONSE', 'MISREPORT'] as const;
+export type SimulatorResponse = (typeof SIMULATOR_RESPONSES)[number];
+
+export const SimulatorStateSchema = z.object({
+  junction_id: z.string(),
+  mode: z.enum(SIMULATOR_MODES),
+  latency_ms: z.number().int(),
+  online: z.boolean(),
+  next_response: z.enum(SIMULATOR_RESPONSES).nullable(),
+  displayed_aspect: z.enum(SIGNAL_ASPECTS).nullable(),
+  recent_commands: z.array(
+    z.object({
+      command_id: z.string(),
+      target: z.enum(SIGNAL_ASPECTS),
+      received_at: IsoTimestamp,
+      response: z.string(),
+    }),
+  ),
+});
+export type SimulatorState = z.infer<typeof SimulatorStateSchema>;
+
+export interface SimulatorUpdate {
+  mode?: (typeof SIMULATOR_MODES)[number];
+  latency_ms?: number;
+  online?: boolean;
+  next_response?: SimulatorResponse | null;
+}

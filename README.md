@@ -272,6 +272,20 @@ and never decides anything itself; every safety rule stays in the backend.
   shows each axis's score, oldest wait, starvation and the green time against min/max green.
   Countdowns use the backend's `server_time`, so a wrong PC clock cannot distort them.
   Animations follow the operating system's "reduce motion" setting.
+- **Controls (intents only).** A Traffic panel sends arrivals and clearances (approach + vehicle
+  type, emergency vehicles with their own button; the console remembers the vehicles it sent so
+  it can clear them, and can clear any vehicle by id). An Operator panel requests manual green per
+  axis with a duration and returns to automatic, or resets a fault. A Controller panel plays the
+  PLC: online/offline, automatic or manual acknowledgement (ACK/NACK the pending command; the view
+  refreshes every 250 ms meanwhile because the deadline is 3 s), and one-shot failures (NACK, no
+  response, misreport). Refusals such as `EMERGENCY_ACTIVE` are explained in plain words; the UI
+  never pre-blocks what the backend decides.
+- **Concurrent stress test (1 click).** Fires five requests in the same instant: a truck, an
+  emergency vehicle, a manual override, the truck's event again (duplicate) and a forklift. It
+  shows each response and then watches the junction for 10 s. The verdict checks that the
+  duplicate counted once, the queue grew by exactly 3, the emergency won over the manual
+  request (whichever was processed first), the junction serves the emergency, and no conflicting
+  greens or illegal transitions were observed. In live runs all five started within 1.3 ms.
 - **Honest under failure.** If the backend is unreachable, a banner says so and retries
   automatically. The last known values stay visible but are marked "out of date" and faded, so a
   stale "Online / In sync" is never mistaken for the current state. Errors show the backend's
@@ -518,7 +532,8 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Backend hardening: coverage gate, API contract guards, documented error codes, dead-code removal, clean first-install check, load and restart-under-load checks | Done |
 | Operator console foundation: typed API client (responses validated against the documented contract), junction switcher with the selection in the URL, create-junction form with server errors on the fields, backend health light, outage banner, stale data marked out of date | Done |
 | Operator console: live intersection view (desired vs actual per approach, queues, mode, controller, pending command, emergency/manual/fault banners, scheduling inputs; 1 s polling, animated) | Done |
-| Operator console: controls and stress test, audit view | Not started |
+| Operator console: traffic, emergency, manual override and controller controls; 1-click concurrent stress test with verdict | Done |
+| Operator console: filterable audit view | Not started |
 
 **Backend quality gate (hardening phase).**
 - Clean `npm ci` (0 audit findings), then type-check, lint, format check and build all pass.
@@ -545,9 +560,7 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 - **Simulator settings are not persisted.** They return to AUTO_ACK after a restart (ED-073).
 
 **Next steps.**
-- Operator console (Next.js), on top of the live view: controls for telemetry, emergencies,
-  manual override and controller faults, a concurrent stress-test button, and a filtered audit
-  view.
+- Operator console: a filterable audit view (event type, direction, mode).
 - Final OpenAPI export and submission checklist.
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

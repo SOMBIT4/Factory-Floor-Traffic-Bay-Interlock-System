@@ -6,7 +6,15 @@ import { z } from 'zod';
 
 import {
   CONTROLLER_STATUSES,
+  ControllerAckResponseSchema,
   JunctionSnapshotSchema,
+  OperatorCommandResponseSchema,
+  SIMULATOR_MODES,
+  SIMULATOR_RESPONSES,
+  SimulatorStateSchema,
+  TelemetryEventResponseSchema,
+  VEHICLE_TYPES,
+  type TelemetryEventRequest,
   JunctionSummarySchema,
   OBSERVED_ASPECTS,
   OPERATING_MODES,
@@ -72,6 +80,7 @@ describe('frontend contract mirror vs docs/api/openapi.json', () => {
 type OpenApiNode = {
   $ref?: string;
   properties?: Record<string, OpenApiNode>;
+  items?: OpenApiNode;
   enum?: (string | null)[];
 };
 
@@ -84,7 +93,13 @@ function deref(node: OpenApiNode | undefined): OpenApiNode | undefined {
 function compare(zodSchema: z.ZodType, node: OpenApiNode | undefined, path: string): string[] {
   const resolved = deref(node);
   if (!resolved) return [`${path}: missing in openapi.json`];
-  const inner = zodSchema instanceof z.ZodNullable ? (zodSchema.unwrap() as z.ZodType) : zodSchema;
+  let inner = zodSchema;
+  while (inner instanceof z.ZodNullable || inner instanceof z.ZodOptional) {
+    inner = inner.unwrap() as z.ZodType;
+  }
+  if (inner instanceof z.ZodArray) {
+    return compare(inner.element as z.ZodType, resolved.items, `${path}[]`);
+  }
 
   if (inner instanceof z.ZodObject) {
     const ours = Object.keys(inner.shape).sort();
@@ -118,5 +133,37 @@ describe('junction snapshot mirror', () => {
     expect(compare(drifted, schemas.JunctionSnapshot as OpenApiNode, 'snapshot')).toEqual([
       'snapshot.mode: enum AUTOMATIC vs documented AUTOMATIC,MANUAL,EMERGENCY,DEGRADED',
     ]);
+  });
+});
+
+describe('write-side mirrors', () => {
+  it.each([
+    ['TelemetryEventResponse', TelemetryEventResponseSchema],
+    ['OperatorCommandResponse', OperatorCommandResponseSchema],
+    ['ControllerAckResponse', ControllerAckResponseSchema],
+    ['SimulatorState', SimulatorStateSchema],
+  ] as const)('%s matches field by field', (name, schema) => {
+    expect(compare(schema, schemas[name] as OpenApiNode, name)).toEqual([]);
+  });
+
+  it('request enums and telemetry fields match what the backend accepts', () => {
+    const telemetry = schemas.TelemetryEventRequest as OpenApiNode;
+    expect([...VEHICLE_TYPES]).toEqual(telemetry.properties?.vehicle_type?.enum);
+    const sample: Record<keyof TelemetryEventRequest, true> = {
+      event_id: true,
+      event_type: true,
+      junction_id: true,
+      vehicle_id: true,
+      vehicle_type: true,
+      direction: true,
+      sequence_no: true,
+      timestamp: true,
+    };
+    expect(Object.keys(sample).sort()).toEqual(Object.keys(telemetry.properties ?? {}).sort());
+    const update = schemas.SimulatorUpdate as OpenApiNode;
+    expect([...SIMULATOR_MODES]).toEqual(update.properties?.mode?.enum);
+    expect([...SIMULATOR_RESPONSES]).toEqual(
+      update.properties?.next_response?.enum?.filter((value) => value !== null),
+    );
   });
 });

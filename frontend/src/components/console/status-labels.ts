@@ -89,3 +89,42 @@ export function faultLabel(reason: string | null): string {
   if (!reason) return 'Fault detected';
   return FAULT_LABELS[reason] ?? reason;
 }
+
+/** Backend outcomes in operator words. */
+export const OUTCOME_LABELS: Record<string, string> = {
+  ARRIVAL_RECORDED: 'Arrival recorded',
+  CLEARANCE_RECORDED: 'Vehicle cleared',
+  CLEARED_WITHOUT_ARRIVAL: 'Cleared (no arrival was on record)',
+  ALREADY_ACTIVE: 'Already waiting — nothing changed',
+  ALREADY_CLEARED: 'Already cleared — nothing changed',
+  IGNORED_STALE: 'Older than the last event for this vehicle — ignored',
+  APPLIED: 'Applied',
+  REFRESHED: 'Override extended',
+  NO_CHANGE: 'Already in automatic mode — nothing changed',
+  FAULT_RESET: 'Fault reset — back to automatic',
+  OVERRIDE_CANCELLED: 'Suspended manual override cancelled',
+  DUPLICATE: 'Already received — counted once',
+  IGNORED_LATE: 'Too late: the command had already timed out (fail-safe)',
+  SCHEDULED: 'Scheduled with the requested delay',
+};
+
+/** Refusals (409 and similar) the operator can act on, in plain words. */
+const REFUSAL_LABELS: Record<string, string> = {
+  EMERGENCY_ACTIVE:
+    'An emergency vehicle has priority; manual control is refused until it has cleared.',
+  JUNCTION_DEGRADED:
+    'The junction is in fail-safe. Reset the fault first (controller online, all-red confirmed).',
+  MANUAL_TRANSITION_IN_PROGRESS:
+    'A manual change to the other axis is still under way; try again when it has finished.',
+  RECOVERY_PRECONDITIONS_NOT_MET:
+    'Fault reset refused: the controller must be online, all-red confirmed and nothing pending.',
+  VEHICLE_STATE_CONFLICT: 'This vehicle is already waiting on a different approach.',
+  EVENT_ID_CONFLICT: 'This event id was already used with different content.',
+  UNKNOWN_COMMAND: 'The controller command is not known (already resolved or never issued).',
+  COMMAND_JUNCTION_MISMATCH: 'That command belongs to a different junction.',
+  SERVICE_BUSY: 'The junction is busy; try again in a moment.',
+};
+
+export function refusalLabel(code: string, fallback: string): string {
+  return REFUSAL_LABELS[code] ?? fallback;
+}

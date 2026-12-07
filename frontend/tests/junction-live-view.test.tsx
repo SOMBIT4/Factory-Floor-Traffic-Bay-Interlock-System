@@ -1,10 +1,21 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LiveView } from '@/components/junction/junction-live-view';
 import { JunctionSnapshotSchema, type JunctionSnapshot } from '@/lib/api/schemas';
 
-afterEach(cleanup);
+// The view also renders the controls, whose queries must not reach a network in unit tests.
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => new Promise<Response>(() => undefined)),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 // Server time deliberately far from the test machine's clock: countdowns must use it.
 const SERVER_NOW = '2026-01-01T12:00:00.000Z';
@@ -55,7 +66,12 @@ function snapshot(overrides: Partial<JunctionSnapshot> = {}): JunctionSnapshot {
 }
 
 function show(data: JunctionSnapshot, stale = false) {
-  return render(<LiveView snapshot={data} receivedAt={Date.now()} stale={stale} />);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <LiveView snapshot={data} receivedAt={Date.now()} stale={stale} />
+    </QueryClientProvider>,
+  );
 }
 
 function approachRow(direction: string) {
@@ -66,7 +82,7 @@ describe('LiveView', () => {
   it('shows desired and actual signals, queues and mode as text (UI-002..005)', () => {
     show(snapshot());
 
-    expect(screen.getByText('Automatic mode')).toBeTruthy();
+    expect(screen.getByText('Automatic mode', { selector: 'span' })).toBeTruthy(); // the badge
     expect(within(approachRow('North')).getAllByText('Green')).toHaveLength(2);
     expect(within(approachRow('North')).getByText('3')).toBeTruthy();
     expect(within(approachRow('East')).getAllByText('Red')).toHaveLength(2);
