@@ -86,5 +86,4 @@ export interface ControlRepository {
   findUndispatched(issuedBefore: Date): Promise<CommandRecord[]>;
   /** Junctions whose PENDING command is past its acknowledgement deadline. */
   findOverdueJunctions(now: Date): Promise<string[]>;
-  findRecentCommands(junctionId: string, limit: number): Promise<CommandRecord[]>;
 }

@@ -119,6 +119,7 @@ before `dev`, `build`, `typecheck`, `lint` and `test` (`npm run prisma:generate`
 | `npm test` | ✓ all tests (needs the test database) | – (later) |
 | `npm run test:unit` | ✓ no database needed | – |
 | `npm run test:integration` | ✓ real PostgreSQL | – |
+| `npm run test:coverage` | ✓ all tests with V8 coverage; fails below 85 % lines overall or 95 % in `src/domain` (HTML report in `coverage/`) | – |
 | `npm run build` | ✓ | ✓ |
 | `npm run openapi:export` | ✓ writes `docs/api/openapi.json` | – |
 | `npm run simulate` | ✓ prints a timed state-machine trace (no database) | – |
@@ -163,12 +164,12 @@ the same checks. Normal test runs do not need it.
 
 ## 1. Architecture & Concurrency Strategy
 
-*Layering, persistence and the concurrency strategy are implemented. Telemetry, controller
-feedback, timer ticks and the simulated controller all use the same executor and
-one-transaction pattern, and controller commands go through a transactional outbox. Operator
-commands join this path in a later phase.*
+*Implemented and verified. Every input that can change a junction (telemetry, operator
+commands, controller feedback, timer ticks, the simulator, crash recovery) goes through the same
+per-junction executor and one-transaction pattern, and controller commands go through a
+transactional outbox.*
 
-**Controller path (Phase 5).**
+**Controller path.**
 - **Commit first, then act.** The state machine's decisions are saved in one transaction: new
   state (optimistic `revision` check), resolution of the previous command, the new command
   (outbox row in `controller_commands`) and audit entries. Only after commit is the command
@@ -185,10 +186,14 @@ commands join this path in a later phase.*
 - **Application** (`application/`): use cases, ports, and orchestration of transactions and the
   executor.
 - **Domain** (`domain/`): pure, deterministic TypeScript for the state machine, safety kernel,
-  vehicle presence and (later) scheduling. It has no Express, Prisma, HTTP, clock or timer
+  vehicle presence, scheduling and arbitration. It has no Express, Prisma, HTTP, clock or timer
   imports; ESLint and an architecture test enforce this.
-- **Infrastructure:** Prisma repositories, the executor, the clock, and (later) timers and the
-  simulated controller.
+- **Infrastructure:** Prisma repositories, the executor, the clock, timers, the maintenance
+  sweep and the simulated controller.
+
+The composition root (`backend/src/composition-root.ts`) wires these together; the junction id
+is always a parameter, and `JUNCTION_A` is named only by the seed (an architecture test checks
+this).
 
 **Concurrency strategy.** Telemetry events can arrive milliseconds apart, duplicated, out of
 order, or for the same vehicle at once. Five layers of protection keep the data correct:
@@ -216,11 +221,25 @@ Concurrency tests send real parallel HTTP requests:
 - 50 simultaneous arrivals are all counted;
 - shuffled arrivals and clearances end with an empty queue;
 - 20 out-of-order events for one vehicle end in its highest-sequence state;
-- two junctions under load stay independent.
+- two junctions under load stay independent;
+- simultaneous operator commands, controller ACKs racing the ACK timeout, and telemetry bursts
+  that trigger scheduler re-evaluations all end in one consistent, audited state.
 
 `npm run telemetry:burst` repeats this against a running backend. Throughput for a single
 junction is roughly 60–80 events per second, because each junction's events are processed one
 at a time; separate junctions are processed in parallel.
+
+**Load check (hardening phase, host server on the test database).**
+
+| Run | Result |
+|---|---|
+| 200 vehicles on one junction, every event sent twice (400 parallel requests per phase) | arrivals 7.1 s, clearances 10.6 s; 200 applied + 200 duplicates each; queue 200 → 0 |
+| 3 junctions at once, 60 vehicles each (360 simultaneous requests per phase) | 4.3–5.1 s per phase per junction; all checks passed; junctions independent |
+| Hard kill during a 300-vehicle burst | 114 events committed before the kill; after restart, 114 active vehicles, no duplicates, no lost or half-written event; recovery ran before the first request; a fresh burst on the same junction passed |
+
+About 1,200 simultaneous new connections (3 × 400) got some connections refused at the TCP level
+(`ECONNREFUSED`): the requests never reached the application, and no partial state was
+written. Real controllers or a reverse proxy would hold persistent connections and retry.
 
 **Scope: single backend instance.** The executor is in-process. Running several backend
 replicas would need per-junction leadership, such as PostgreSQL advisory locks or partitioning
@@ -275,7 +294,8 @@ Minimum and maximum green are scheduling policy, not interlocks.
 
 **State machine.** It is a pure reducer: `(state, event, {now, ids}) → {state, effects}`.
 - **Events:** goal requests, time ticks, controller ACK/NACK (with optional reported signals),
-  ONLINE/OFFLINE, and fault reset.
+  ONLINE/OFFLINE, fault reset, emergency updates, manual green / return to automatic, and
+  recovery after a restart.
 - **Effects:** issue a command, schedule a wake-up, and record an audit fact.
 - **Fail-safe:** an ACK timeout (3 s), a NACK, OFFLINE, or a conflicting or mismatching report
   makes the junction DEGRADED. The actual state becomes UNKNOWN, and the junction descends to
@@ -301,7 +321,8 @@ how the signals actually change, so scheduling can never shorten a clearance.
 
 ```text
 points(vehicle) = 10 + priority(type) + min(wait_s, 300)
-priority:  TRUCK 30 · FORKLIFT 20 · EMPLOYEE_VEHICLE 10 · EMERGENCY 30 (until preemption)
+priority:  TRUCK 30 · FORKLIFT 20 · EMPLOYEE_VEHICLE 10
+           (EMERGENCY vehicles are not scored: they preempt through EMERGENCY mode, below)
 wait_s:    whole seconds since the server received the arrival
 score(axis) = Σ points over waiting vehicles on that axis (NS = NORTH+SOUTH, EW = EAST+WEST)
 starved(axis) = its oldest vehicle has waited ≥ 45 s
@@ -421,6 +442,9 @@ state.
      and re-issued; ALL_RED followed after 5.0 s and the resumed EW_GREEN after 2.1 s.
   2. `docker compose kill backend` during a fail-safe descent. The descent restarted with fresh
      holds, the junction stayed DEGRADED, and the audit history was intact.
+  3. A server hard-killed during a 300-vehicle telemetry burst (hardening phase). Every event
+     committed before the kill was intact after the restart, none half-written or duplicated.
+     The queue matched the stored arrivals exactly.
 
 ## 4. Assumptions / Questions / Requirement Issues
 
@@ -458,15 +482,46 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Error envelope, request ids, structured logs, append-only audit log (database triggers) | Done |
 | Test-database guard; unit, integration and concurrency tests | Done |
 | Signal state machine and safety kernel (pure domain, unit + property tests, `npm run simulate`) | Done |
-| Controller simulation: commands persisted and dispatched via outbox, `POST /api/controller/ack` (ACK/NACK/OFFLINE/ONLINE, delayed, late/stale/duplicate handling), simulator (AUTO/MANUAL ACK, failure injection), ACK timeout, DEGRADED + fail-safe descent | Done (greens are commanded once scheduling/operator commands exist; fault reset arrives with operator commands) |
-| Telemetry `POST /api/telemetry/events`: idempotent, out-of-order safe, derived queues in the snapshot | Done (signals not yet driven by queues) |
+| Controller simulation: commands persisted and dispatched via outbox, `POST /api/controller/ack` (ACK/NACK/OFFLINE/ONLINE, delayed, late/stale/duplicate handling), simulator (AUTO/MANUAL ACK, failure injection), ACK timeout, DEGRADED + fail-safe descent | Done |
+| Telemetry `POST /api/telemetry/events`: idempotent, out-of-order safe, derived queues in the snapshot | Done |
 | Per-junction serial executor, one transaction per event, real parallel-request tests, `npm run telemetry:burst` | Done |
 | Audit history `GET /api/junctions/:id/history`: filters, time range, keyset pagination | Done |
 | Deterministic scheduling: scoring, starvation protection, min/max green, hysteresis; telemetry drives real signal changes | Done |
 | Emergency preemption (FIFO, bypasses min green, never clearance; flagged when DEGRADED) | Done |
 | Operator commands `POST /api/junctions/:id/commands`: manual green with expiry, return to automatic / fault reset; idempotent | Done |
 | Crash recovery: recovery before serving traffic, abandon unconfirmed, conservative descent with fresh holds, resume persisted mode | Done |
+| Backend hardening: coverage gate, API contract guards, documented error codes, dead-code removal, clean first-install check, load and restart-under-load checks | Done |
 | Operator console | Not started (initialization screen only) |
+
+**Backend quality gate (hardening phase).**
+- Clean `npm ci` (0 audit findings), then type-check, lint, format check and build all pass.
+- 443 tests in 41 files pass on two consecutive full runs.
+- Coverage (`npm run test:coverage`): 96.1 % lines, 91.2 % branches, 95.4 % statements and
+  94.9 % functions; the domain is at 98.5–100 % lines.
+- Heavier property runs pass: safety invariants at 10,000 sequences, presence and scheduling at
+  2,000.
+- A first install from an empty Docker volume works: migrations, seed, test database creation,
+  recovery and every endpoint.
+
+**Known limitations.**
+- **No authentication or authorization (ED-021).** `operator_id` is self-declared. The
+  controller-simulator endpoints are open, because they are a development tool standing in for
+  real PLCs.
+- **No rate limiting.** The only limits are the 16 KB body limit and the per-junction queue cap
+  of 1,000 tasks (503 `SERVICE_BUSY`). Hundreds of simultaneous new connections from one host can
+  be refused at the TCP level (see the load check in §1).
+- **Single backend instance.** Several replicas would need per-junction leadership (§1).
+- **`GET /api/junctions` is not paginated.** It is intended for a factory's tens of junctions.
+- **Startup recovery time grows with the number of junctions.** About 900 junctions took about
+  24–48 s on a development laptop, during which the API is not yet listening. This is by design:
+  no traffic is served in an unknown state.
+- **Simulator settings are not persisted.** They return to AUTO_ACK after a restart (ED-073).
+
+**Next steps.**
+- Operator console (Next.js): intersection view with desired vs actual signals, queues, mode
+  and controller status, live polling, controls for telemetry, emergencies, manual override and
+  controller faults, a concurrent stress-test button, and a filtered audit view.
+- Final OpenAPI export and submission checklist.
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:
 `docs/engineering-decisions.md`.

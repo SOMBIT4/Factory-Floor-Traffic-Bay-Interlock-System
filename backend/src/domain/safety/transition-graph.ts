@@ -23,10 +23,6 @@ export function isAllowedTransition(from: ObservedAspect, to: SignalAspect): boo
   return ALLOWED_EDGES[from].includes(to);
 }
 
-export function allowedTargetsFrom(from: ObservedAspect): readonly SignalAspect[] {
-  return ALLOWED_EDGES[from];
-}
-
 /**
  * Minimum time an aspect must have been *confirmed* before the next step may be commanded
  * (ED-004): yellow clearance and all-red clearance. Green has no safety hold; minimum green
