@@ -1,13 +1,35 @@
 @import 'tailwindcss';
 
+/*
+ * Control-room palette: cool slate neutrals, one soft vertical gradient, and signal colours that
+ * are clear but not saturated. Signal colours carry meaning only (never decoration).
+ */
 :root {
-  --background: #f4f5f7;
+  --background: #f3f5f8;
+  --background-end: #e8ecf1;
   --foreground: #16181d;
+
+  --signal-red: #d64545;
+  --signal-yellow: #e0a526;
+  --signal-green: #2f9e6a;
+  --signal-off: #3a424d;
+  --signal-unknown: #8a94a3;
+  --signal-housing: #1d232b;
+
+  --asphalt: #4a5563;
+  --asphalt-edge: #3d4652;
+  --lane-mark: #d8dee6;
+  --floor-start: #f7f9fb;
+  --floor-end: #e5e9ef;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-signal-red: var(--signal-red);
+  --color-signal-yellow: var(--signal-yellow);
+  --color-signal-green: var(--signal-green);
+  --color-signal-unknown: var(--signal-unknown);
   /* System font stack: no build-time font download, so container builds stay hermetic. */
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -15,7 +37,7 @@
 }
 
 body {
-  background: var(--background);
+  background: linear-gradient(180deg, var(--background) 0%, var(--background-end) 100%) fixed;
   color: var(--foreground);
   font-family: var(--font-sans);
 }

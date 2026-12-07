@@ -3,6 +3,7 @@ import {
   CreatedJunctionSchema,
   HealthResponseSchema,
   JunctionListResponseSchema,
+  JunctionSnapshotSchema,
   type CreateJunctionRequest,
 } from './schemas';
 
@@ -17,4 +18,10 @@ export async function listJunctions(signal?: AbortSignal) {
 
 export function createJunction(request: CreateJunctionRequest) {
   return apiFetch('/api/junctions', CreatedJunctionSchema, { method: 'POST', body: request });
+}
+
+export function getJunctionSnapshot(junctionId: string, signal?: AbortSignal) {
+  return apiFetch(`/api/junctions/${encodeURIComponent(junctionId)}`, JunctionSnapshotSchema, {
+    signal,
+  });
 }

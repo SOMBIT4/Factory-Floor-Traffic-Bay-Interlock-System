@@ -161,11 +161,11 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | ID | Requirement | Src | Phase | Status |
 |---|---|---|---|---|
 | UI-001 | Operator console (Next.js) | PDF | 10 | AUTOMATED_TEST_VERIFIED — console shell (Next.js 16, TanStack Query, shadcn/ui-style components) with typed API client; frontend unit tests; checked live in a browser against the backend (ED-080..084) |
-| UI-002 | Intersection view: desired vs actual signals | PDF | 11 | NOT_STARTED |
-| UI-003 | Queue counts | PDF | 11 | NOT_STARTED |
-| UI-004 | Active mode (AUTOMATIC/MANUAL/EMERGENCY/DEGRADED) | PDF | 11 | NOT_STARTED |
-| UI-005 | Controller status | PDF | 11 | NOT_STARTED |
-| UI-006 | Live updates without reload (polling) | PDF | 11 | NOT_STARTED |
+| UI-002 | Intersection view: desired vs actual signals | PDF | 11 | AUTOMATED_TEST_VERIFIED — animated SVG crossroads: lamps = confirmed (actual), marker = commanded (desired), UNKNOWN drawn as "?" never as a colour; per-approach table (`tests/junction-live-view.test.tsx`; live check with real traffic, emergency and fault) |
+| UI-003 | Queue counts | PDF | 11 | AUTOMATED_TEST_VERIFIED — per direction (graphic chips + table), emergency vehicles marked (`tests/junction-live-view.test.tsx`; live check) |
+| UI-004 | Active mode (AUTOMATIC/MANUAL/EMERGENCY/DEGRADED) | PDF | 11 | AUTOMATED_TEST_VERIFIED — mode badge plus banners explaining fail-safe (fault reason), emergency preemption / held by fault, manual override with expiry (`tests/junction-live-view.test.tsx`; live check of all four modes) |
+| UI-005 | Controller status | PDF | 11 | AUTOMATED_TEST_VERIFIED — controller and sync badges, offline banner, pending command with ACK-deadline countdown (server clock) (`tests/junction-live-view.test.tsx`; live check) |
+| UI-006 | Live updates without reload (polling) | PDF | 11 | AUTOMATED_TEST_VERIFIED — snapshot polled every 1 s (TanStack Query), paused in hidden tabs; stale data marked out of date (live check incl. backend outage) |
 | UI-007 | Trigger arrivals / clearances | PDF | 12 | NOT_STARTED |
 | UI-008 | Trigger emergency vehicles | PDF | 12 | NOT_STARTED |
 | UI-009 | Manual override controls | PDF | 12 | NOT_STARTED |
@@ -174,5 +174,5 @@ Decision references (ED-xxx) point to `docs/engineering-decisions.md`.
 | UI-012 | Audit view filtered by type/direction/mode | PDF | 13 | NOT_STARTED |
 | UI-013 | Switch junctions | PDF | 10 | AUTOMATED_TEST_VERIFIED — header switcher; selection in the URL (`/junctions/[id]`), survives reload; unknown or invalid id shows "not found" (`tests/junction-switcher.test.tsx`; live check) |
 | UI-014 | Create junction via form | PDF | 10 | AUTOMATED_TEST_VERIFIED — React Hook Form + Zod with the backend's rules (safety minimums), timings in seconds sent as ms, server 409/400 mapped onto fields, switches to the new junction (`tests/create-junction-form.test.tsx`; live check) |
-| UI-015 | Loading, disabled states, error banners | PDF | 10–13 | IN_PROGRESS — foundation done: skeletons, disabled submit/switcher, unreachable/error banners with request id, stale data marked "out of date" (ED-083); extended in 11–13 |
-| UI-016 | Clean, responsive | PDF | 10–13 | IN_PROGRESS — shell responsive (checked at 375 px and desktop); extended in 11–13 |
+| UI-015 | Loading, disabled states, error banners | PDF | 10–13 | IN_PROGRESS — skeletons matching the layout, "Loading junctions…", disabled controls, unreachable/error banners with request id, stale data faded and marked (ED-083, ED-088); extended in 12–13 |
+| UI-016 | Clean, responsive | PDF | 10–13 | IN_PROGRESS — control-room palette, gentle gradients, Framer Motion animations respecting reduced motion; live view checked at 375 px (no horizontal overflow) and desktop; extended in 12–13 |

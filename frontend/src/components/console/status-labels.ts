@@ -1,8 +1,12 @@
 import type { BadgeTone } from '@/components/ui/primitives';
 import type {
+  Axis,
   ControllerStatus,
+  Direction,
+  GoalSource,
   ObservedAspect,
   OperatingMode,
+  SignalColour,
   SyncStatus,
 } from '@/lib/api/schemas';
 
@@ -45,3 +49,43 @@ export const ASPECT_LABELS: Record<ObservedAspect, string> = {
   EW_YELLOW: 'East–West yellow',
   UNKNOWN: 'Unknown',
 };
+
+export const COLOUR_LABELS: Record<SignalColour, string> = {
+  RED: 'Red',
+  YELLOW: 'Yellow',
+  GREEN: 'Green',
+  UNKNOWN: 'Unknown',
+};
+
+export const DIRECTION_LABELS: Record<Direction, string> = {
+  NORTH: 'North',
+  SOUTH: 'South',
+  EAST: 'East',
+  WEST: 'West',
+};
+
+export const AXIS_LABELS: Record<Axis, string> = { NS: 'North–South', EW: 'East–West' };
+
+export const GOAL_SOURCE_LABELS: Record<GoalSource, string> = {
+  INITIALIZATION: 'initial state',
+  SCHEDULER: 'scheduler',
+  EMERGENCY: 'emergency preemption',
+  MANUAL: 'manual override',
+  RECOVERY: 'crash recovery',
+  FAIL_SAFE: 'fail-safe',
+};
+
+/** Fault reasons the backend reports (open set: unknown codes are shown as sent). */
+const FAULT_LABELS: Record<string, string> = {
+  ACK_TIMEOUT: 'The controller did not acknowledge a command in time',
+  CONTROLLER_NACK: 'The controller rejected a command (NACK)',
+  CONTROLLER_OFFLINE: 'The controller went offline',
+  REPORT_MISMATCH: 'The controller reported different signals than commanded',
+  REPORT_CONFLICT: 'The controller reported conflicting greens',
+  REPORT_INVALID: 'The controller reported an invalid signal state',
+};
+
+export function faultLabel(reason: string | null): string {
+  if (!reason) return 'Fault detected';
+  return FAULT_LABELS[reason] ?? reason;
+}

@@ -260,8 +260,18 @@ and never decides anything itself; every safety rule stays in the backend.
   the console's origin). One `apiFetch` validates every response with Zod schemas that mirror
   the exported OpenAPI document. A unit test compares that mirror with `docs/api/openapi.json`,
   so a backend change cannot silently break a screen.
-- **Live data by polling** (TanStack Query): health and the junction list every 5 s. Polling
-  pauses while the tab is hidden.
+- **Live data by polling** (TanStack Query): the selected junction's snapshot every 1 s (fast
+  enough to see the 5 s yellow and 2 s all-red), health and the junction list every 5 s.
+  Polling pauses while the tab is hidden.
+- **Live intersection view.** An animated top-down crossroads (SVG + Framer Motion). Each
+  approach's lamps show the colour the controller **confirmed**; a small marker shows the colour
+  **commanded**, ringed while unconfirmed. An unknown state is drawn as "?", never as red or
+  green. Queued vehicles appear as chips (emergency vehicles outlined in red). A moving outline
+  marks a command waiting for acknowledgement, with a countdown to its deadline. Banners explain
+  fail-safe (with the fault reason), emergency preemption and manual override. A scheduling panel
+  shows each axis's score, oldest wait, starvation and the green time against min/max green.
+  Countdowns use the backend's `server_time`, so a wrong PC clock cannot distort them.
+  Animations follow the operating system's "reduce motion" setting.
 - **Honest under failure.** If the backend is unreachable, a banner says so and retries
   automatically. The last known values stay visible but are marked "out of date" and faded, so a
   stale "Online / In sync" is never mistaken for the current state. Errors show the backend's
@@ -507,7 +517,8 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 | Crash recovery: recovery before serving traffic, abandon unconfirmed, conservative descent with fresh holds, resume persisted mode | Done |
 | Backend hardening: coverage gate, API contract guards, documented error codes, dead-code removal, clean first-install check, load and restart-under-load checks | Done |
 | Operator console foundation: typed API client (responses validated against the documented contract), junction switcher with the selection in the URL, create-junction form with server errors on the fields, backend health light, outage banner, stale data marked out of date | Done |
-| Operator console: live intersection view, controls and stress test, audit view | Not started |
+| Operator console: live intersection view (desired vs actual per approach, queues, mode, controller, pending command, emergency/manual/fault banners, scheduling inputs; 1 s polling, animated) | Done |
+| Operator console: controls and stress test, audit view | Not started |
 
 **Backend quality gate (hardening phase).**
 - Clean `npm ci` (0 audit findings), then type-check, lint, format check and build all pass.
@@ -534,10 +545,9 @@ All assumptions are recorded in `docs/engineering-decisions.md`.
 - **Simulator settings are not persisted.** They return to AUTO_ACK after a restart (ED-073).
 
 **Next steps.**
-- Operator console (Next.js), on top of the finished shell: intersection view with desired vs
-  actual signals, queues, mode and controller status, live polling, controls for telemetry,
-  emergencies, manual override and controller faults, a concurrent stress-test button, and a
-  filtered audit view.
+- Operator console (Next.js), on top of the live view: controls for telemetry, emergencies,
+  manual override and controller faults, a concurrent stress-test button, and a filtered audit
+  view.
 - Final OpenAPI export and submission checklist.
 
 Full traceability with per-requirement status: `docs/requirements.md`. Technical decisions:

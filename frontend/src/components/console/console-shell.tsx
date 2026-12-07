@@ -7,8 +7,8 @@ import { useEffect, type ReactNode } from 'react';
 import { CreateJunctionDialog } from '@/components/console/create-junction-dialog';
 import { ErrorBanner } from '@/components/console/error-banner';
 import { HealthIndicator } from '@/components/console/health-indicator';
-import { JunctionOverview } from '@/components/console/junction-overview';
 import { JunctionSwitcher } from '@/components/console/junction-switcher';
+import { JunctionLiveView } from '@/components/junction/junction-live-view';
 import { Alert, Card, CardContent, Skeleton } from '@/components/ui/primitives';
 import { useJunctions } from '@/lib/api/hooks';
 import { JUNCTION_ID_PATTERN } from '@/lib/api/schemas';
@@ -31,38 +31,30 @@ export function ConsoleShell({ selectedId }: { selectedId?: string }) {
   }, [selectedId, firstId, router]);
 
   let main: ReactNode;
-  if (junctions.isPending) {
-    main = <LoadingCard />;
-  } else if (!list) {
-    main = <ErrorBanner error={junctions.error} title="Could not load junctions" />;
-  } else if (selectedId === undefined) {
-    main = list.length === 0 ? <EmptyState /> : <LoadingCard />;
-  } else {
-    const junction = list.find((candidate) => candidate.junction_id === selectedId);
-    main = junction ? (
-      <JunctionOverview
-        junction={junction}
-        receivedAt={junctions.dataUpdatedAt}
-        stale={junctions.isError}
-      />
+  if (selectedId !== undefined) {
+    // The live view loads the junction itself (and reports "not found"), independent of the list.
+    main = JUNCTION_ID_PATTERN.test(selectedId) ? (
+      <JunctionLiveView key={selectedId} junctionId={selectedId} />
     ) : (
       <Alert tone="warn">
         <div>
           <p className="font-semibold">Junction not found</p>
-          <p className="mt-0.5">
-            {JUNCTION_ID_PATTERN.test(selectedId)
-              ? `There is no junction "${selectedId}". Choose one above or create it.`
-              : `"${selectedId}" is not a valid junction id.`}
-          </p>
+          <p className="mt-0.5">&quot;{selectedId}&quot; is not a valid junction id.</p>
         </div>
       </Alert>
     );
+  } else if (junctions.isPending) {
+    main = <LoadingCard />;
+  } else if (!list) {
+    main = <ErrorBanner error={junctions.error} title="Could not load junctions" />;
+  } else {
+    main = list.length === 0 ? <EmptyState /> : <LoadingCard />;
   }
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
-      <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
+      <header className="border-b border-zinc-200 bg-gradient-to-b from-white to-slate-50/80">
+        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <TrafficConeIcon aria-hidden="true" className="size-6 text-amber-600" />
             <div>
@@ -76,15 +68,22 @@ export function ConsoleShell({ selectedId }: { selectedId?: string }) {
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <HealthIndicator />
-            <JunctionSwitcher junctions={list ?? []} selectedId={selectedId} disabled={!list} />
+            <JunctionSwitcher
+              junctions={list ?? []}
+              selectedId={selectedId}
+              disabled={!list}
+              loading={junctions.isPending}
+            />
             <CreateJunctionDialog />
           </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-6 sm:px-6">
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 px-4 py-6 sm:px-6">
         {/* A failed background refresh keeps the last data on screen and explains why. */}
-        {list && junctions.error && <ErrorBanner error={junctions.error} />}
+        {selectedId === undefined && list && junctions.error && (
+          <ErrorBanner error={junctions.error} />
+        )}
         {main}
       </main>
     </div>
@@ -94,7 +93,7 @@ export function ConsoleShell({ selectedId }: { selectedId?: string }) {
 /** Static placeholder while route params resolve (no data hooks, so no side effects). */
 export function ConsoleLoading() {
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-6 sm:px-6">
+    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 px-4 py-6 sm:px-6">
       <LoadingCard />
     </main>
   );

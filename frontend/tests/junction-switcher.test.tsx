@@ -58,3 +58,11 @@ describe('JunctionSwitcher', () => {
     expect(screen.getByRole('option', { name: 'No junctions yet' })).toBeTruthy();
   });
 });
+
+describe('JunctionSwitcher while loading', () => {
+  it('says the list is loading instead of "No junctions yet"', () => {
+    render(<JunctionSwitcher junctions={[]} disabled loading />);
+    expect(screen.getByRole('option', { name: 'Loading junctions…' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'No junctions yet' })).toBeNull();
+  });
+});
