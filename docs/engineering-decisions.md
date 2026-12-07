@@ -1015,3 +1015,64 @@ necessary assumption.
 - **Accessibility:** every status is text plus colour, the switcher is a native select, form
   errors are linked with `aria-describedby`, and the dialog is a Radix focus-trapped dialog.
 - **Requirements:** UI-013, UI-014, UI-015, UI-016.
+
+## P. Phase 11 implementation decisions (live intersection view)
+
+### ED-085 Visual language and animation
+- **Palette:** a control-room look. Cool slate neutrals, one soft vertical page gradient, and
+  light gradients on headers and banners. Signal colours (`--signal-red/yellow/green`) are
+  clear but not saturated, and carry meaning only, never decoration. Icons come from Lucide;
+  there is no emoji, neon or glass effect.
+- **Motion:** `motion` 15.0.1 (Framer Motion, pinned).
+  - Lamp colours cross-fade with a soft glow.
+  - Queued vehicles slide in and fade out.
+  - A moving dashed outline marks a command awaiting acknowledgement.
+  - Banners slide in and out; queue numbers roll when they change.
+  - Score and green-time bars animate; the mode badge animates on a mode change.
+  - `MotionConfig reducedMotion="user"` follows the operating system's "reduce motion" setting.
+- **Requirements:** UI-016.
+
+### ED-086 What the intersection shows, and what it must never show
+- **The confirmed (actual) colour is the main lamp.** The commanded (desired) colour is a small
+  marker, ringed while it differs from the actual. A commanded green is never drawn as if it
+  were lit.
+- **An unknown actual state** (after a fault or a restart) is drawn as a dimmed head with "?"
+  and a dashed outline, never as red or green. In DEGRADED mode the junction box is hatched.
+- **Every colour also appears as text:** in the per-approach table and in the graphic's
+  accessible label.
+- **Countdowns use the server clock:** the snapshot's `server_time` plus the local time elapsed
+  since it arrived. This covers the ACK deadline, the manual expiry, "for N s" and green
+  elapsed, so a wrong PC clock cannot distort them. When the data is out of date, the clock
+  freezes.
+- **Requirements:** UI-002, UI-003, UI-004, UI-005, SAF-005 (presentation).
+
+### ED-087 Snapshot contract and polling
+- `JunctionSnapshotSchema` mirrors `JunctionSnapshot` completely.
+- `tests/contract.test.ts` walks both structures recursively: fields and enums at every level,
+  with `$ref`s resolved. A self-check proves the comparison detects a drift.
+- `fault_reason` stays an open string; known reasons get operator wording (`faultLabel`).
+- The snapshot is polled every 1 s, so the 5 s yellow and 2 s all-red phases are visible. A
+  query retries once, and only when the backend was unreachable. A 404 shows "Junction not
+  found".
+- The live view loads the junction by id independently of the list, so a junction created
+  seconds ago is shown immediately.
+- **Requirements:** UI-006, API-010.
+
+### ED-088 Problems found in live testing and fixed
+- **"?" stayed after recovery:** two `AnimatePresence` children had no `key`, so their exit
+  never ran. All animated conditional elements now carry keys.
+- **Misleading loading text:** the switcher said "No junctions yet" while the list was still
+  loading. It now says "Loading junctions…" (tested).
+- **Label overlap:** the West label "(1 emergency)" ran into the road. The emergency count is
+  now a separate red line.
+- **Live check:** run against the dev stack on `UI_TEST_D` only. It covered:
+  - real arrivals → NS green chosen by the scheduler;
+  - an emergency from the West → preemption through yellow and all-red to EW green;
+  - controller OFFLINE → DEGRADED with "?" heads and the emergency held;
+  - online + `RETURN_TO_AUTOMATIC` → fault reset, emergency served;
+  - a manual request during the emergency → correctly refused with `EMERGENCY_ACTIVE`;
+  - after clearing the emergency, a manual NS green with its banner and countdown;
+  - every test vehicle cleared at the end;
+  - a backend outage → the whole view faded and marked out of date;
+  - phone width with no horizontal overflow.
+- **Requirements:** UI-015, UI-016.

@@ -94,3 +94,116 @@ export interface CreateJunctionRequest {
 
 /** 201 returns the full snapshot; the console only needs the id to switch to it. */
 export const CreatedJunctionSchema = z.object({ junction_id: z.string() });
+
+/* ---------------------------------------------------------------------------------------------
+ * Junction snapshot (GET /api/junctions/:id): the live read model of one junction.
+ * ------------------------------------------------------------------------------------------- */
+
+export const DIRECTIONS = ['NORTH', 'SOUTH', 'EAST', 'WEST'] as const;
+export type Direction = (typeof DIRECTIONS)[number];
+export const SIGNAL_COLOURS = ['RED', 'YELLOW', 'GREEN', 'UNKNOWN'] as const;
+export type SignalColour = (typeof SIGNAL_COLOURS)[number];
+export const GOAL_ASPECTS = ['ALL_RED', 'NS_GREEN', 'EW_GREEN'] as const;
+export const GOAL_SOURCES = [
+  'INITIALIZATION',
+  'SCHEDULER',
+  'EMERGENCY',
+  'MANUAL',
+  'RECOVERY',
+  'FAIL_SAFE',
+] as const;
+export type GoalSource = (typeof GOAL_SOURCES)[number];
+export const AXES = ['NS', 'EW'] as const;
+export type Axis = (typeof AXES)[number];
+
+const DirectionSignalsSchema = z.object({
+  NORTH: z.enum(SIGNAL_COLOURS),
+  SOUTH: z.enum(SIGNAL_COLOURS),
+  EAST: z.enum(SIGNAL_COLOURS),
+  WEST: z.enum(SIGNAL_COLOURS),
+});
+export type DirectionSignals = z.infer<typeof DirectionSignalsSchema>;
+
+const DirectionQueueSchema = z.object({
+  count: z.number().int().min(0),
+  emergency_count: z.number().int().min(0),
+  oldest_arrival_at: IsoTimestamp.nullable(),
+});
+
+const AxisSchedulingSchema = z.object({
+  count: z.number().int().min(0),
+  emergency_count: z.number().int().min(0),
+  score: z.number().int().min(0),
+  oldest_wait_s: z.number().int().min(0).nullable(),
+  starved: z.boolean(),
+});
+export type AxisScheduling = z.infer<typeof AxisSchedulingSchema>;
+
+export const JunctionSnapshotSchema = z.object({
+  junction_id: z.string(),
+  name: z.string(),
+  config: z.object({
+    yellow_ms: z.number().int(),
+    all_red_ms: z.number().int(),
+    min_green_ms: z.number().int(),
+    max_green_ms: z.number().int(),
+  }),
+  mode: z.enum(OPERATING_MODES),
+  desired: z.object({
+    aspect: z.enum(SIGNAL_ASPECTS),
+    signals: DirectionSignalsSchema,
+    since: IsoTimestamp,
+  }),
+  actual: z.object({
+    aspect: z.enum(OBSERVED_ASPECTS),
+    signals: DirectionSignalsSchema,
+    since: IsoTimestamp.nullable(),
+  }),
+  goal: z.object({
+    aspect: z.enum(GOAL_ASPECTS),
+    source: z.enum(GOAL_SOURCES),
+    since: IsoTimestamp,
+  }),
+  pending_command: z
+    .object({
+      command_id: z.string(),
+      target: z.enum(SIGNAL_ASPECTS),
+      issued_at: IsoTimestamp,
+      ack_deadline: IsoTimestamp,
+    })
+    .nullable(),
+  emergency: z.object({
+    active: z.boolean(),
+    axis: z.enum(AXES).nullable(),
+    count: z.number().int().min(0),
+  }),
+  manual_override: z
+    .object({
+      axis: z.enum(AXES),
+      expires_at: IsoTimestamp,
+      command_id: z.string(),
+      operator_id: z.string(),
+      suspended: z.boolean(),
+    })
+    .nullable(),
+  controller_status: z.enum(CONTROLLER_STATUSES),
+  sync_status: z.enum(SYNC_STATUSES),
+  queues: z.object({
+    NORTH: DirectionQueueSchema,
+    SOUTH: DirectionQueueSchema,
+    EAST: DirectionQueueSchema,
+    WEST: DirectionQueueSchema,
+  }),
+  scheduling: z.object({
+    NS: AxisSchedulingSchema,
+    EW: AxisSchedulingSchema,
+    green_elapsed_ms: z.number().int().min(0).nullable(),
+  }),
+  /** e.g. ACK_TIMEOUT, CONTROLLER_NACK, CONTROLLER_OFFLINE, REPORT_MISMATCH (string: open set). */
+  fault_reason: z.string().nullable(),
+  revision: z.number().int().min(0),
+  created_at: IsoTimestamp,
+  updated_at: IsoTimestamp,
+  server_time: IsoTimestamp,
+});
+export type JunctionSnapshot = z.infer<typeof JunctionSnapshotSchema>;

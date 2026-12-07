@@ -9,10 +9,13 @@ export function JunctionSwitcher({
   junctions,
   selectedId,
   disabled = false,
+  loading = false,
 }: {
   junctions: JunctionSummary[];
   selectedId?: string;
   disabled?: boolean;
+  /** The list has not arrived yet: say so instead of "No junctions yet". */
+  loading?: boolean;
 }) {
   const router = useRouter();
   const known = junctions.some((junction) => junction.junction_id === selectedId);
@@ -30,7 +33,11 @@ export function JunctionSwitcher({
       >
         {!known && (
           <option value="" disabled>
-            {junctions.length === 0 ? 'No junctions yet' : 'Select a junction'}
+            {loading
+              ? 'Loading junctions…'
+              : junctions.length === 0
+                ? 'No junctions yet'
+                : 'Select a junction'}
           </option>
         )}
         {junctions.map((junction) => (
